@@ -15,9 +15,7 @@ import {
   Moon,
   Menu,
   X,
-  Zap,
   Brain,
-  Utensils,
 } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -26,8 +24,6 @@ const navItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/brain', label: 'Brain', icon: Brain },
   { href: '/fitness', label: 'Fitness', icon: Dumbbell },
-  { href: '/nutrition', label: 'Food', icon: Utensils },
-  { href: '/training', label: 'Training', icon: Zap },
   { href: '/finances', label: 'Finances', icon: DollarSign },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];

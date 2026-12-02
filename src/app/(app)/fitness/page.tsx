@@ -8,6 +8,14 @@ import {
   shiftDate, fmtNum, avg, totalDrinks, shortDay, streak, type NumField, type BoolField, type DrinkField, type Hit, type MetricDef,
 } from './fitness-lib';
 import { FitnessSnapshot } from '@/components/fitness-snapshot';
+import { useChallenge } from '@/components/fitness/use-challenge';
+import { ChallengeBanner } from '@/components/fitness/challenge-banner';
+import { ChallengeSetup } from '@/components/fitness/challenge-setup';
+import { ChallengeToday } from '@/components/fitness/challenge-today';
+import { WeekPlanner } from '@/components/fitness/week-planner';
+import { TrainingLogger } from '@/components/fitness/training-logger';
+import { FoodLog } from '@/components/fitness/food-log';
+import { HelpButton } from '@/components/fitness/help-button';
 import { createClient } from '@/lib/supabase-browser';
 import { coerceFitnessDaily, coerceSession, metricsOf, workoutSummary } from '@/lib/fitness-metrics';
 import type { FitnessDaily, FitnessGoals, TrainingSession } from '@/lib/types';
@@ -18,20 +26,22 @@ import { useHousehold } from '@/components/household-provider';
 import Link from 'next/link';
 import {
   Dumbbell, Footprints, Flame, Beef, Target, ClipboardList, BarChart3, CalendarDays, Trophy, Plus, Minus, Check,
-  ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Wine, StretchHorizontal, Sunset, HeartPulse,
+  ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Wine, StretchHorizontal, Sunset, HeartPulse, Utensils, LineChart as LineChartIcon,
 } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
-type TabKey = 'today' | 'week' | 'trends' | 'milestones';
+// One Fitness hub: Today / Week (plan + session log) / Food / Progress.
+type TabKey = 'today' | 'week' | 'food' | 'progress';
 const tabs: { key: TabKey; label: string; icon: typeof Dumbbell }[] = [
   { key: 'today', label: 'Today', icon: ClipboardList },
   { key: 'week', label: 'Week', icon: CalendarDays },
-  { key: 'trends', label: 'Trends', icon: BarChart3 },
-  { key: 'milestones', label: 'Milestones', icon: Trophy },
+  { key: 'food', label: 'Food', icon: Utensils },
+  { key: 'progress', label: 'Progress', icon: LineChartIcon },
 ];
+type ProgressView = 'numbers' | 'trends' | 'milestones';
 
 export default function FitnessPage() {
   const { user, loading: authLoading } = useAuth();
@@ -44,6 +54,9 @@ export default function FitnessPage() {
   const readOnly = isViewingOther;
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
+  const [progressView, setProgressView] = useState<ProgressView>('numbers');
+  const [showSetup, setShowSetup] = useState(false);
+  const challenge = useChallenge(effectiveUserId, !isViewingOther);
   const [goals, setGoals] = useState<FitnessGoals | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
@@ -117,6 +130,12 @@ export default function FitnessPage() {
   useEffect(() => { fetchSessions(); }, [fetchSessions]);
   useEffect(() => { fetchSyncState(); }, [fetchSyncState]);
   useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'today' || t === 'week' || t === 'food' || t === 'progress') setActiveTab(t);
+    if (t === 'trends') { setActiveTab('progress'); setProgressView('trends'); }
+    if (t === 'milestones') { setActiveTab('progress'); setProgressView('milestones'); }
+  }, []);
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('fitbit') !== 'connected') return;
     setBanner(params.get('partial') === '1'
@@ -168,6 +187,9 @@ export default function FitnessPage() {
     HABIT_FIELDS.forEach((f) => { payload[f.name] = !!next[f.name]; });
     DRINK_FIELDS.forEach((f) => { payload[f.name] = Number(next[f.name] ?? 0); });
     payload.notes = next.notes || null;
+    const extra = next as Partial<FitnessDaily> & { scale?: string | null; energy?: number | null };
+    payload.scale = extra.scale || null;
+    payload.energy = extra.energy ?? null;
     const { error } = await supabase.from('fitness_daily').upsert(payload, { onConflict: 'user_id,date' });
     setSaveState(error ? 'error' : 'saved');
     if (!error) {
@@ -230,6 +252,8 @@ export default function FitnessPage() {
     ];
     return { done: checks.filter(Boolean).length, total: checks.length };
   }, [day]);
+
+  const scales = useMemo(() => Array.from(new Set(history.map((d) => (d as FitnessDaily & { scale?: string | null }).scale).filter((v): v is string => !!v))), [history]);
 
   const todayKey = getToday();
   const yesterdayKey = shiftDate(todayKey, -1);
@@ -333,12 +357,26 @@ export default function FitnessPage() {
         </div>
       </div>
 
-      {goals && challengeDay !== null && challengeDay > 0 && (
+      {!challenge.challenge && goals && challengeDay !== null && challengeDay > 0 && (
         <div className="flex items-center gap-3 bg-blue-600/15 border border-blue-600/30 rounded-xl px-4 py-2.5">
           <Target className="h-4 w-4 text-blue-400" />
           <span className="text-blue-300 text-sm font-medium">{goals.challenge_name}: Day {challengeDay} of {goals.challenge_days}</span>
           <div className="ml-auto h-1.5 w-24 bg-zinc-800 rounded-full overflow-hidden"><div className="h-full bg-blue-500" style={{ width: `${Math.min(100, (challengeDay / goals.challenge_days) * 100)}%` }} /></div>
         </div>
+      )}
+
+      {challenge.challenge && (
+        <ChallengeToday
+          state={challenge}
+          date={selectedDate}
+          today={todayKey}
+          readOnly={readOnly}
+          day={day}
+          onPatch={(patch) => update(patch as Partial<FitnessDaily>)}
+          onPatchDebounced={(patch) => updateDebounced(patch as Partial<FitnessDaily>)}
+          scales={scales}
+          onOpenWeek={() => setActiveTab('week')}
+        />
       )}
 
       {/* BODY */}
@@ -369,7 +407,7 @@ export default function FitnessPage() {
         <div className="flex items-center justify-between gap-3 mb-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Nutrition</h3>
           {!readOnly && (
-            <Link href={`/nutrition?date=${selectedDate}`} className="text-sm text-blue-400 hover:text-blue-300">Log food</Link>
+            <button type="button" onClick={() => setActiveTab('food')} className="text-sm text-blue-400 hover:text-blue-300">Log food</button>
           )}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -755,19 +793,70 @@ export default function FitnessPage() {
       />
 
 
-      <div className="flex gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
-        {tabs.map((t) => { const Icon = t.icon; return (
-          <button key={t.key} onClick={() => setActiveTab(t.key)}
-            className={cn('flex items-center justify-center gap-2 flex-1 h-11 rounded-lg text-sm font-medium transition-colors', activeTab === t.key ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-zinc-800')}>
-            <Icon className="h-4 w-4" /><span className="hidden sm:inline">{t.label}</span>
-          </button>
-        ); })}
-      </div>
+      {showSetup && !isViewingOther ? (
+        <ChallengeSetup
+          userId={user.id}
+          existing={challenge.challenge}
+          versions={challenge.versions}
+          onCancel={() => setShowSetup(false)}
+          onDone={async () => { setShowSetup(false); await challenge.reload(); await fetchGoals(); }}
+        />
+      ) : (
+        <>
+          <ChallengeBanner state={challenge} canEdit={!isViewingOther} onStart={() => setShowSetup(true)} onEdit={() => setShowSetup(true)} />
+          {challenge.error && <div className="text-sm text-amber-400">{challenge.error}</div>}
 
-      {activeTab === 'today' && renderToday()}
-      {activeTab === 'week' && renderWeek()}
-      {activeTab === 'trends' && <TrendsTab rangeData={rangeData} goals={goals} streaks={streaks} range={range} setRange={setRange} />}
-      {activeTab === 'milestones' && <MilestonesTab userId={effectiveUserId} isReadOnly={isViewingOther} />}
+          <div className="flex gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1 sticky top-0 z-20">
+            {tabs.map((t) => { const Icon = t.icon; return (
+              <button key={t.key} onClick={() => setActiveTab(t.key)}
+                className={cn('flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 flex-1 h-12 rounded-lg text-[11px] sm:text-sm font-medium transition-colors', activeTab === t.key ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-zinc-800')}>
+                <Icon className="h-4 w-4" /><span>{t.label}</span>
+              </button>
+            ); })}
+          </div>
+
+          {activeTab === 'today' && renderToday()}
+
+          {activeTab === 'week' && (
+            <div className="space-y-4">
+              {challenge.challenge ? (
+                <WeekPlanner state={challenge} today={todayKey} readOnly={readOnly} />
+              ) : (
+                <Card><p className="text-sm text-zinc-400">{readOnly ? 'No plan yet.' : 'Start your challenge above to get a weekly plan you can move, swap and tick off.'}</p></Card>
+              )}
+              {readOnly
+                ? <Card><p className="text-sm text-zinc-400">Switch to <b>Me</b> to log a session.</p></Card>
+                : <TrainingLogger onLogged={() => { challenge.reload(); fetchSessions(); fetchHistory(); }} />}
+            </div>
+          )}
+
+          {activeTab === 'food' && (readOnly
+            ? <Card><p className="text-sm text-zinc-400">The food log is personal. Switch to <b>Me</b> to log your own food.</p></Card>
+            : <FoodLog />)}
+
+          {activeTab === 'progress' && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <div className="flex flex-1 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+                  {([['numbers', 'This week', CalendarDays], ['trends', 'Trends', BarChart3], ['milestones', 'Milestones', Trophy]] as const).map(([k, label, Icon]) => (
+                    <button key={k} onClick={() => setProgressView(k)} className={cn('flex items-center justify-center gap-1.5 flex-1 h-10 rounded-lg text-xs sm:text-sm font-medium', progressView === k ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white')}>
+                      <Icon className="h-4 w-4" />{label}
+                    </button>
+                  ))}
+                </div>
+                <HelpButton title="Progress">
+                  <p><b>This week</b>: body numbers vs a week ago, daily numbers, workouts, the goal scorecard, habit streaks and this month vs last.</p>
+                  <p><b>Trends</b>: charts over 30, 60 or 90 days. Gaps are missing data, not zeros.</p>
+                  <p><b>Milestones</b>: personal records for lifts and runs. Runs at 1, 2, 5, 10 and 21.1 km are added automatically when you log them.</p>
+                </HelpButton>
+              </div>
+              {progressView === 'numbers' && renderWeek()}
+              {progressView === 'trends' && <TrendsTab rangeData={rangeData} goals={goals} streaks={streaks} range={range} setRange={setRange} />}
+              {progressView === 'milestones' && <MilestonesTab userId={effectiveUserId} isReadOnly={isViewingOther} />}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

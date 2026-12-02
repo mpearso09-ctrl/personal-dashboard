@@ -1,0 +1,10 @@
+-- v18: Fitness Challenge (templates, challenges, private notes, plan versions,
+-- planned sessions) + scale/energy check-in columns. Applied via Supabase MCP.
+-- See the applied migration "v18_fitness_challenge" in Supabase for the full SQL;
+-- summary of objects:
+--   challenge_templates (read: all signed-in), seeded with Mexico · 2027-03-17 · 15 weeks
+--   challenges          (own: all; household: view) one active per person
+--   challenge_private   (own only) recovery notes, limitations, menopause stage
+--   plan_versions       (own: all; household: view) unique (challenge_id, effective_date)
+--   planned_sessions    (own: all; household: view) status planned|done|swapped|rest
+--   fitness_daily.scale text, fitness_daily.energy smallint 1-5

@@ -72,7 +72,7 @@ export function FitnessSnapshot({
           <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Yesterday and today</h2>
           <UpdatedAgo at={updatedAt} />
         </div>
-        <Link href="/training" className="text-xs text-blue-400 hover:text-blue-300">Training</Link>
+        <Link href="/fitness?tab=week" className="text-xs text-blue-400 hover:text-blue-300">Training</Link>
       </div>
       <table className="w-full text-sm">
         <caption className="sr-only">Steps, sleep, calories burned, resting heart rate, weight, and body fat for yesterday and today</caption>

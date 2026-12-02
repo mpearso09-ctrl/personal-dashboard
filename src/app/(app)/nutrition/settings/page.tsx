@@ -77,7 +77,7 @@ export default function NutritionSettingsPage() {
   return (
     <form onSubmit={save} className="max-w-xl space-y-4">
       <div>
-        <Link href="/nutrition" className="text-sm text-zinc-400 hover:text-white">Back to food log</Link>
+        <Link href="/fitness?tab=food" className="text-sm text-zinc-400 hover:text-white">Back to food log</Link>
         <h1 className="text-2xl font-bold text-white mt-2">Nutrition</h1>
         <p className="text-sm text-zinc-500 mt-1">
           Choose what you see and the daily targets you care about. Your partner&apos;s settings stay on their own login.

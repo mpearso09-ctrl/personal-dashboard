@@ -63,7 +63,7 @@ export function NutritionSummary({ userId, date, compact = false }: { userId: st
           <h2 className="text-sm font-semibold text-white">Today&apos;s food</h2>
           <UpdatedAgo at={updatedAt} />
         </div>
-        <Link href="/nutrition" className="text-sm text-blue-400 hover:text-blue-300">Log food</Link>
+        <Link href="/fitness?tab=food" className="text-sm text-blue-400 hover:text-blue-300">Log food</Link>
       </div>
       {items == null ? (
         <p className="text-sm text-zinc-500">Loading food log…</p>
