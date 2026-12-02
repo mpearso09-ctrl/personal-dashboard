@@ -6,7 +6,29 @@ import { getToday, shiftDate } from '@/lib/utils';
 import { logFoodTurn } from '@/lib/nutrition-ai';
 import { syncFitnessNutritionFromFood } from '@/lib/nutrition';
 import { forPortion, portionLabel, normalizeIngredient, type SavedMeal } from '@/lib/saved-meals';
-import { isKept, kgToLbs, type PlanType } from '@/lib/challenge-plan';
+import { isKept, type PlanType } from '@/lib/challenge-plan';
+import {
+  CHECK_IN_DESCRIPTION,
+  COACH_DAILY_COLUMNS,
+  COACH_WEIGH_IN_COLUMNS,
+  COACH_WEIGH_IN_FILTER,
+  GET_STATUS_DESCRIPTION,
+  WEIGH_IN_COACH_RULES,
+  buildWeighInPatch,
+  checkInRow,
+  checkInSchema,
+  finishWeighInReply,
+  hasCheckInFields,
+  isWeighInQuestion,
+  lastCheckIn,
+  missingWeighInFields,
+  hasUnparsedWeighInDate,
+  normalizeWeighInReading,
+  planWeighIn,
+  weighInConfirmation,
+  weighInSystemHint,
+  type WeighInPatch,
+} from '@/lib/weigh-in';
 
 /** Grok through the Vercel AI Gateway. Override with COACH_MODEL. */
 export const DEFAULT_COACH_MODEL = 'spacexai/grok-4.3';
@@ -30,7 +52,7 @@ const dayAny = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}$/.tes
  * The coach acts only on the given user's rows. With the session client, row-level security
  * enforces that; with the service client (bot key), every query below filters by userId.
  */
-function coachTools(supabase: SupabaseClient, userId: string) {
+function coachTools(supabase: SupabaseClient, userId: string, message: string, alreadySaved: { date: string; patch: WeighInPatch } | null) {
   const activeChallenge = async () => {
     const { data } = await supabase.from('challenges').select('id, title, start_date, end_date, units').eq('user_id', userId).eq('status', 'active').maybeSingle();
     return data as { id: string; title: string; start_date: string; end_date: string; units: { weight: 'lb' | 'kg' } } | null;
@@ -49,18 +71,18 @@ function coachTools(supabase: SupabaseClient, userId: string) {
 
   return {
     get_status: tool({
-      description: "Read the person's day: planned workouts, sessions logged, food totals vs targets, latest weigh-ins, saved meal names. Call this before answering questions about progress or plans.",
+      description: GET_STATUS_DESCRIPTION,
       inputSchema: z.object({ date: dateArg }),
       execute: async ({ date }) => {
         const d = dayAny(date);
         const c = await activeChallenge();
         const [{ data: daily }, { data: planned }, { data: sessions }, { data: plan }, meals, { data: weights }] = await Promise.all([
-          supabase.from('fitness_daily').select('calories_consumed, protein_g, carbs_g, fat_g, fiber_g, weight_lbs, steps, sleep_hours, energy').eq('user_id', userId).eq('date', d).maybeSingle(),
+          supabase.from('fitness_daily').select(COACH_DAILY_COLUMNS).eq('user_id', userId).eq('date', d).maybeSingle(),
           c ? supabase.from('planned_sessions').select('id, date, type, title, duration_min, status').eq('user_id', userId).gte('date', shiftDate(d, -1)).lte('date', shiftDate(d, 6)).order('date') : Promise.resolve({ data: [] }),
           supabase.from('training_sessions').select('date, type, duration_min, distance_km').eq('user_id', userId).gte('date', shiftDate(d, -6)).lte('date', d).order('date'),
           c ? supabase.from('plan_versions').select('targets, effective_date').eq('challenge_id', c.id).lte('effective_date', d).order('effective_date', { ascending: false }).limit(1) : Promise.resolve({ data: [] }),
           visibleMeals(),
-          supabase.from('fitness_daily').select('date, weight_lbs').eq('user_id', userId).not('weight_lbs', 'is', null).order('date', { ascending: false }).limit(7),
+          supabase.from('fitness_daily').select(COACH_WEIGH_IN_COLUMNS).eq('user_id', userId).or(COACH_WEIGH_IN_FILTER).order('date', { ascending: false }).limit(7),
         ]);
         const logged = (sessions ?? []) as { date: string; type: string }[];
         return {
@@ -71,7 +93,7 @@ function coachTools(supabase: SupabaseClient, userId: string) {
           planned: ((planned ?? []) as { id: string; date: string; type: string; title: string; duration_min: number | null; status: string }[])
             .map((p) => ({ ...p, kept: isKept(p, logged) })),
           sessions_last_7_days: sessions ?? [],
-          recent_weigh_ins_lbs: weights ?? [],
+          recent_weigh_ins: weights ?? [],
           saved_meals: (meals as SavedMeal[]).slice(0, 30).map((m) => m.name),
         };
       },
@@ -165,25 +187,42 @@ function coachTools(supabase: SupabaseClient, userId: string) {
     }),
 
     check_in: tool({
-      description: 'Record a weigh-in, which scale, and/or energy (1 drained – 5 great). Any part can be left null.',
-      inputSchema: z.object({
-        weight: z.number().positive().nullable(),
-        unit: z.enum(['lb', 'kg']).nullable(),
-        scale: z.string().nullable(),
-        energy: z.number().int().min(1).max(5).nullable(),
-        date: dateArg,
-      }),
-      execute: async ({ weight, unit, scale, energy, date }) => {
+      description: CHECK_IN_DESCRIPTION,
+      inputSchema: checkInSchema,
+      execute: async ({ weight, unit, body_fat_pct, visceral_fat_pct, scale, energy, date }) => {
+        if (isWeighInQuestion(message)) {
+          return { ok: false, note: 'This message is a question. Use get_status and do not record a weigh-in.' };
+        }
         const d = day(date);
-        const patch: Record<string, unknown> = { user_id: userId, date: d };
-        if (weight != null) patch.weight_lbs = Math.round((unit === 'kg' ? kgToLbs(weight) : weight) * 10) / 10;
-        if (scale) patch.scale = scale;
-        if (energy != null) patch.energy = energy;
-        const { error } = await supabase.from('fitness_daily').upsert(patch, { onConflict: 'user_id,date' });
-        return error ? { ok: false, note: error.message } : { ok: true, saved: patch };
+        let patch = buildWeighInPatch({ weight, unit, body_fat_pct, visceral_fat_pct, scale, energy });
+        // A regex save already wrote the stated numbers. Only fill gaps (energy, a
+        // field the regex missed) and never null out weight or body fat.
+        if (alreadySaved) {
+          if (d !== alreadySaved.date) {
+            return { ok: true, saved: checkInRow(userId, alreadySaved.date, alreadySaved.patch), note: 'Weigh-in already saved.' };
+          }
+          patch = missingWeighInFields(patch, alreadySaved.patch);
+          if (!hasCheckInFields(patch)) {
+            return { ok: true, saved: checkInRow(userId, alreadySaved.date, alreadySaved.patch) };
+          }
+        }
+        return writeCheckIn(supabase, userId, d, patch);
       },
     }),
   };
+}
+
+async function writeCheckIn(supabase: SupabaseClient, userId: string, date: string, patch: WeighInPatch) {
+  if (!hasCheckInFields(patch)) return { ok: false as const, note: 'Nothing to record.' };
+  const saved = checkInRow(userId, date, patch);
+  const { error } = await supabase.from('fitness_daily').upsert(saved, { onConflict: 'user_id,date' });
+  return error ? { ok: false as const, note: error.message } : { ok: true as const, saved };
+}
+
+async function readWeighIn(supabase: SupabaseClient, userId: string, date: string) {
+  const { data, error } = await supabase.from('fitness_daily').select(COACH_WEIGH_IN_COLUMNS).eq('user_id', userId).eq('date', date).maybeSingle();
+  if (error) throw new Error(error.message);
+  return normalizeWeighInReading(data, date);
 }
 
 const SYSTEM = `You are the person's fitness and nutrition coach inside their personal dashboard.
@@ -193,7 +232,12 @@ Today is {TODAY} (Halifax time).
 - When they say they worked out, use log_workout (or update_plan with 'swap' if they did something other than what was planned).
 - Rest days are good. Never shame, never suggest skipping meals, never recommend cutting below the plan's calories.
 - Do not give medical advice or infer hormone levels; suggest a doctor for pain, injury or anything medical.
-- Be brief and direct: one or two sentences, then the key numbers. Confirm exactly what you recorded.`;
+- Be brief and direct: one or two sentences, then the key numbers. Confirm exactly what you recorded.
+- ${WEIGH_IN_COACH_RULES}`;
+
+async function rememberReply(supabase: SupabaseClient, userId: string, reply: string, source: 'app' | 'bot') {
+  await supabase.from('coach_messages').insert({ user_id: userId, role: 'assistant', content: reply, source });
+}
 
 export async function runCoach(
   supabase: SupabaseClient,
@@ -202,22 +246,78 @@ export async function runCoach(
   source: 'app' | 'bot'
 ): Promise<string> {
   const text = message.trim().slice(0, 4000);
+  const today = getToday();
+  const plan = planWeighIn(text, today);
   const { data: hist } = await supabase.from('coach_messages').select('role, content').eq('user_id', userId).order('created_at', { ascending: false }).limit(12);
   const messages: ModelMessage[] = [
     ...((hist ?? []) as { role: 'user' | 'assistant'; content: string }[]).reverse().map((m) => ({ role: m.role, content: m.content })),
     { role: 'user', content: text },
   ];
   await supabase.from('coach_messages').insert({ user_id: userId, role: 'user', content: text, source });
-  const result = await generateText({
-    model: coachModel(),
-    system: SYSTEM.replace('{TODAY}', getToday()),
-    messages,
-    tools: coachTools(supabase, userId),
-    stopWhen: stepCountIs(6),
-  });
-  const reply = result.text?.trim() || 'Done.';
-  await supabase.from('coach_messages').insert({ user_id: userId, role: 'assistant', content: reply, source });
-  return reply;
+
+  let recorded: WeighInPatch | null = null;
+  if (plan.saveNow) {
+    const wrote = await writeCheckIn(supabase, userId, plan.date, plan.patch);
+    if (!wrote.ok) throw new Error(wrote.note);
+    recorded = plan.patch;
+  }
+
+  const answerFromReading = async (modelReply: string) => {
+    const direct = (plan.askedBodyFat || plan.askedVisceralFat) && !hasUnparsedWeighInDate(text);
+    const reading = direct ? await readWeighIn(supabase, userId, plan.date) : null;
+    return finishWeighInReply({
+      modelReply,
+      recorded,
+      reading,
+      askedBodyFat: direct && plan.askedBodyFat,
+      askedVisceralFat: direct && plan.askedVisceralFat,
+    });
+  };
+
+  try {
+    const result = await generateText({
+      model: coachModel(),
+      system: SYSTEM.replace('{TODAY}', today) + weighInSystemHint(text, plan),
+      messages,
+      tools: coachTools(supabase, userId, text, recorded ? { date: plan.date, patch: recorded } : null),
+      stopWhen: stepCountIs(6),
+    });
+    const toolSave = lastCheckIn(result.toolResults.map((item) => ({ toolName: item.toolName, output: item.output })));
+    if (!plan.saveNow && toolSave) {
+      const missing = missingWeighInFields(plan.patch, toolSave.patch);
+      if (hasCheckInFields(missing)) {
+        const wrote = await writeCheckIn(supabase, userId, toolSave.date, missing);
+        recorded = wrote.ok ? { ...toolSave.patch, ...missing } : toolSave.patch;
+      } else {
+        recorded = toolSave.patch;
+      }
+    } else if (toolSave && toolSave.date === plan.date) {
+      recorded = { ...recorded, ...missingWeighInFields(toolSave.patch, recorded ?? {}) };
+    }
+    const reply = await answerFromReading(result.text?.trim() || '');
+    await rememberReply(supabase, userId, reply, source);
+    return reply;
+  } catch (err) {
+    console.error('coach reply failed', err instanceof Error ? err.message : err);
+    if (recorded && hasCheckInFields(recorded)) {
+      const reply = weighInConfirmation(recorded);
+      await rememberReply(supabase, userId, reply, source);
+      return reply;
+    }
+    if ((plan.askedBodyFat || plan.askedVisceralFat) && !hasUnparsedWeighInDate(text)) {
+      const reading = await readWeighIn(supabase, userId, plan.date);
+      const reply = finishWeighInReply({
+        modelReply: '',
+        recorded: null,
+        reading,
+        askedBodyFat: plan.askedBodyFat,
+        askedVisceralFat: plan.askedVisceralFat,
+      });
+      await rememberReply(supabase, userId, reply, source);
+      return reply;
+    }
+    throw err;
+  }
 }
 
 export function coachError(err: unknown): string {
