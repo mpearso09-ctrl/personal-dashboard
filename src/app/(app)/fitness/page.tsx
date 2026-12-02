@@ -253,6 +253,12 @@ export default function FitnessPage() {
     return { done: checks.filter(Boolean).length, total: checks.length };
   }, [day]);
 
+  // The food log reads its day from the URL when it opens.
+  const openFood = () => {
+    window.history.replaceState(null, '', `/fitness?tab=food&date=${selectedDate}`);
+    setActiveTab('food');
+  };
+
   const scales = useMemo(() => Array.from(new Set(history.map((d) => (d as FitnessDaily & { scale?: string | null }).scale).filter((v): v is string => !!v))), [history]);
 
   const todayKey = getToday();
@@ -376,6 +382,7 @@ export default function FitnessPage() {
           onPatchDebounced={(patch) => updateDebounced(patch as Partial<FitnessDaily>)}
           scales={scales}
           onOpenWeek={() => setActiveTab('week')}
+          onOpenFood={openFood}
         />
       )}
 
@@ -407,7 +414,7 @@ export default function FitnessPage() {
         <div className="flex items-center justify-between gap-3 mb-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Nutrition</h3>
           {!readOnly && (
-            <button type="button" onClick={() => setActiveTab('food')} className="text-sm text-blue-400 hover:text-blue-300">Log food</button>
+            <button type="button" onClick={openFood} className="text-sm text-blue-400 hover:text-blue-300">Log food</button>
           )}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">

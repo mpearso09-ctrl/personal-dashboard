@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { CalendarCheck, Battery, Scale, Utensils } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -13,7 +12,7 @@ import { HelpButton } from './help-button';
 const ENERGY = ['', 'Drained', 'Low', 'OK', 'Good', 'Great'];
 
 export function ChallengeToday({
-  state, date, today, readOnly, day, onPatch, onPatchDebounced, scales, onOpenWeek,
+  state, date, today, readOnly, day, onPatch, onPatchDebounced, scales, onOpenWeek, onOpenFood,
 }: {
   state: ChallengeState;
   date: string;
@@ -24,6 +23,7 @@ export function ChallengeToday({
   onPatchDebounced: (patch: Record<string, unknown>) => void;
   scales: string[];
   onOpenWeek: () => void;
+  onOpenFood: () => void;
 }) {
   const { challenge, planned, stats } = state;
   if (!challenge || !stats) return null;
@@ -73,7 +73,7 @@ export function ChallengeToday({
         <Card>
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5"><Utensils className="h-4 w-4" />Food left today</h3>
-            {!readOnly && <Link href={`/fitness?tab=food&date=${date}`} className="text-xs text-blue-400 hover:text-blue-300">Log food</Link>}
+            {!readOnly && <button type="button" onClick={onOpenFood} className="text-xs text-blue-400 hover:text-blue-300">Log food</button>}
           </div>
           <div className="grid grid-cols-4 gap-2">
             {food.map(([label, v, target, u]) => {

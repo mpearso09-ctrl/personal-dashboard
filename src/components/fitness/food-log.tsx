@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Mic, Send, Square, Trash2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase-browser';
+import { SavedMeals } from './saved-meals';
 import { useAuth } from '@/components/auth-provider';
 import { audioFileName, preferredRecorderMime, recorderTimesliceMs } from '@/lib/meal-audio';
 import {
@@ -364,6 +365,8 @@ export function FoodLog() {
           <Link href="/nutrition/settings" className="text-sm text-blue-400 hover:text-blue-300">What I track</Link>
         </div>
       </div>
+
+      <SavedMeals userId={user.id} date={date} dayItems={items} onLogged={load} />
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {totals.map((total) => {

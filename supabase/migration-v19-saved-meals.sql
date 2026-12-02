@@ -1,0 +1,4 @@
+-- v19: saved meals (household-shared recipes with cached ingredient nutrition) and
+-- nutrition_items.saved_meal_id / portion. Applied via Supabase MCP as "v19_saved_meals".
+--   saved_meals: view own + shared household; own: all; household: update shared
+--   nutrition_items.saved_meal_id uuid (on delete set null), nutrition_items.portion numeric
