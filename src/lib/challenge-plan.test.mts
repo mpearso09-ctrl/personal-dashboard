@@ -95,3 +95,37 @@ test('badges', () => {
   const b = earnedBadges('2026-12-01', '2026-12-20', [], [{ date: '2026-12-02', type: 'run' }], 7, 1).map((x) => x.key);
   assert.deepEqual(b, ['first', 'streak7', 'pr']);
 });
+
+import { weeklyReview, type WeekData } from './challenge-plan.ts';
+
+const wk = (weekStart: string, weights: number[], extra: Partial<WeekData> = {}): WeekData => ({ weekStart, weights, foodDays: 5, sessionsDone: 4, sessionsPlanned: 5, energy: [4, 4, 3], ...extra });
+
+test('review: sparse data asks for more observations', () => {
+  const r = weeklyReview([wk('2026-11-23', [200, 200, 200]), wk('2026-11-30', [199], { foodDays: 1 })], 0.8);
+  assert.equal(r.proposal.kind, 'need_data');
+});
+
+test('review: on pace holds steady', () => {
+  const r = weeklyReview([wk('2026-11-23', [200, 200.2, 199.8]), wk('2026-11-30', [199.3, 199.1, 199.2])], 0.8);
+  assert.equal(r.proposal.kind, 'hold');
+});
+
+test('review: one unusual weigh-in never triggers a calorie change', () => {
+  const r = weeklyReview([
+    wk('2026-11-16', [201, 201, 201]),
+    wk('2026-11-23', [200.2, 200.2, 200.2]),
+    wk('2026-11-30', [199.4, 199.4, 205.0]), // one spike after a salty dinner
+  ], 0.8);
+  assert.notEqual(r.proposal.kind, 'adjust_calories');
+});
+
+test('review: two logged weeks slower than plan propose one change', () => {
+  const r = weeklyReview([wk('2026-11-16', [201, 201, 201]), wk('2026-11-23', [201, 200.9, 201]), wk('2026-11-30', [200.9, 201, 200.8])], 0.8);
+  assert.equal(r.proposal.kind, 'adjust_calories');
+  assert.equal(r.proposal.calorieChange, -100);
+});
+
+test('review: falling energy reviews food and load before any cut', () => {
+  const r = weeklyReview([wk('2026-11-16', [201, 201, 201]), wk('2026-11-23', [201, 201, 201], { energy: [4, 4, 4] }), wk('2026-11-30', [201, 201, 201], { energy: [2, 3, 2] })], 0.8);
+  assert.equal(r.proposal.kind, 'review_load');
+});

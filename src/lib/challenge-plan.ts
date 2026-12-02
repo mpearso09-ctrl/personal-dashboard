@@ -403,3 +403,98 @@ export function weightTrendPerWeek(points: { date: string; weight: number }[]): 
   for (let i = 0; i < n; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
   return den === 0 ? null : (num / den) * 7;
 }
+
+// ---------------------------------------------------------------------------
+// Weekly review
+// ---------------------------------------------------------------------------
+
+export interface WeekData {
+  weekStart: string;
+  /** weigh-ins that week (one per day, lbs) — missing days are simply absent */
+  weights: number[];
+  foodDays: number;
+  sessionsDone: number;
+  sessionsPlanned: number;
+  /** energy ratings 1–5 that week */
+  energy: number[];
+}
+
+export interface ReviewProposal {
+  kind: 'need_data' | 'hold' | 'adjust_calories' | 'review_load';
+  title: string;
+  reason: string;
+  /** for adjust_calories: change in kcal/day (negative = eat less) */
+  calorieChange?: number;
+}
+
+export interface ReviewResult {
+  coverage: { weighIns: number; foodDays: number; sessions: string; energyEntries: number; enough: boolean };
+  avgWeight: number | null;
+  actualRateLbs: number | null; // positive = losing
+  plannedRateLbs: number;
+  avgEnergy: number | null;
+  proposal: ReviewProposal;
+}
+
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+export const enoughData = (w: WeekData) => w.weights.length >= 3 && w.foodDays >= 3;
+
+/**
+ * Review the most recent completed week against the plan.
+ * Weight is compared as weekly averages (never single weigh-ins), and a calorie change is
+ * proposed only when two reasonably logged weeks in a row are off pace and energy is not falling.
+ */
+export function weeklyReview(weeks: WeekData[], plannedRateLbs: number): ReviewResult {
+  const cur = weeks[weeks.length - 1];
+  const prev = weeks[weeks.length - 2] ?? null;
+  const prev2 = weeks[weeks.length - 3] ?? null;
+  const avg = mean(cur.weights);
+  const prevAvg = prev ? mean(prev.weights) : null;
+  const prev2Avg = prev2 ? mean(prev2.weights) : null;
+  const rate = avg != null && prevAvg != null ? prevAvg - avg : null;
+  const prevRate = prevAvg != null && prev2Avg != null ? prev2Avg - prevAvg : null;
+  const avgEnergy = mean(cur.energy);
+  const prevEnergy = prev ? mean(prev.energy) : null;
+  const coverage = {
+    weighIns: cur.weights.length,
+    foodDays: cur.foodDays,
+    sessions: `${cur.sessionsDone}/${cur.sessionsPlanned}`,
+    energyEntries: cur.energy.length,
+    enough: enoughData(cur),
+  };
+  const base = { coverage, avgWeight: avg == null ? null : Math.round(avg * 10) / 10, actualRateLbs: rate == null ? null : Math.round(rate * 100) / 100, plannedRateLbs, avgEnergy: avgEnergy == null ? null : Math.round(avgEnergy * 10) / 10 };
+
+  if (!coverage.enough || rate == null) {
+    return { ...base, proposal: { kind: 'need_data', title: 'Log a little more', reason: `This week had ${coverage.weighIns} weigh-ins and ${coverage.foodDays} days of food logged. Aim for 3+ of each (and a weigh-in last week) so the trend is real, not noise.` } };
+  }
+
+  const energyFalling = (avgEnergy != null && avgEnergy <= 2) || (avgEnergy != null && prevEnergy != null && prevEnergy - avgEnergy >= 1);
+  if (energyFalling) {
+    return { ...base, proposal: { kind: 'review_load', title: 'Check food and training load first', reason: `Energy averaged ${avgEnergy!.toFixed(1)}/5${prevEnergy != null ? ` (was ${prevEnergy.toFixed(1)})` : ''}. Before eating less, make sure you are hitting your calories and protein and that recovery days are real rest. No calorie cut proposed.` } };
+  }
+
+  const tolerance = 0.3;
+  const offNow = rate - plannedRateLbs;
+  const offPrev = prevRate == null ? null : prevRate - plannedRateLbs;
+  const twoWeeksLogged = prev ? enoughData(prev) && prevRate != null : false;
+
+  if (Math.abs(offNow) <= tolerance || !twoWeeksLogged || offPrev == null || Math.abs(offPrev) <= tolerance || Math.sign(offNow) !== Math.sign(offPrev)) {
+    const why = Math.abs(offNow) <= tolerance
+      ? `Weekly average ${rate >= 0 ? 'down' : 'up'} ${Math.abs(rate).toFixed(1)} lb vs a planned ${plannedRateLbs.toFixed(1)} lb — on pace.`
+      : `One week off pace (${rate >= 0 ? '−' : '+'}${Math.abs(rate).toFixed(1)} lb vs ${plannedRateLbs.toFixed(1)} planned). One week can be water or salt — hold and see next week.`;
+    return { ...base, proposal: { kind: 'hold', title: 'Hold steady', reason: why } };
+  }
+
+  // Two logged weeks in a row on the same side of the plan: propose one modest change.
+  const slower = offNow < 0; // losing less than planned
+  const change = slower ? -100 : 100;
+  return {
+    ...base,
+    proposal: {
+      kind: 'adjust_calories',
+      title: `${slower ? 'Lower' : 'Raise'} calories by 100 a day`,
+      reason: `Two weeks in a row ${slower ? 'slower' : 'faster'} than planned (${prevRate!.toFixed(1)} and ${rate.toFixed(1)} lb/week vs ${plannedRateLbs.toFixed(1)}). A 100 kcal change adjusts carbs only and applies from next Monday.`,
+      calorieChange: change,
+    },
+  };
+}

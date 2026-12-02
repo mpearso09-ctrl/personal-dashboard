@@ -16,6 +16,7 @@ import { WeekPlanner } from '@/components/fitness/week-planner';
 import { TrainingLogger } from '@/components/fitness/training-logger';
 import { FoodLog } from '@/components/fitness/food-log';
 import { HelpButton } from '@/components/fitness/help-button';
+import { ChallengeProgress } from '@/components/fitness/challenge-progress';
 import { createClient } from '@/lib/supabase-browser';
 import { coerceFitnessDaily, coerceSession, metricsOf, workoutSummary } from '@/lib/fitness-metrics';
 import type { FitnessDaily, FitnessGoals, TrainingSession } from '@/lib/types';
@@ -41,7 +42,7 @@ const tabs: { key: TabKey; label: string; icon: typeof Dumbbell }[] = [
   { key: 'food', label: 'Food', icon: Utensils },
   { key: 'progress', label: 'Progress', icon: LineChartIcon },
 ];
-type ProgressView = 'numbers' | 'trends' | 'milestones';
+type ProgressView = 'challenge' | 'numbers' | 'trends' | 'milestones';
 
 export default function FitnessPage() {
   const { user, loading: authLoading } = useAuth();
@@ -54,7 +55,7 @@ export default function FitnessPage() {
   const readOnly = isViewingOther;
 
   const [activeTab, setActiveTab] = useState<TabKey>('today');
-  const [progressView, setProgressView] = useState<ProgressView>('numbers');
+  const [progressView, setProgressView] = useState<ProgressView>('challenge');
   const [showSetup, setShowSetup] = useState(false);
   const challenge = useChallenge(effectiveUserId, !isViewingOther);
   const [goals, setGoals] = useState<FitnessGoals | null>(null);
@@ -845,19 +846,21 @@ export default function FitnessPage() {
             <div className="space-y-4">
               <div className="flex items-center gap-2">
                 <div className="flex flex-1 gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
-                  {([['numbers', 'This week', CalendarDays], ['trends', 'Trends', BarChart3], ['milestones', 'Milestones', Trophy]] as const).map(([k, label, Icon]) => (
-                    <button key={k} onClick={() => setProgressView(k)} className={cn('flex items-center justify-center gap-1.5 flex-1 h-10 rounded-lg text-xs sm:text-sm font-medium', progressView === k ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white')}>
+                  {([...(challenge.challenge ? [['challenge', 'Challenge', Target] as const] : []), ['numbers', 'This week', CalendarDays] as const, ['trends', 'Trends', BarChart3] as const, ['milestones', 'Milestones', Trophy] as const]).map(([k, label, Icon]) => (
+                    <button key={k} onClick={() => setProgressView(k)} className={cn('flex items-center justify-center gap-1 flex-1 h-10 rounded-lg text-[11px] sm:text-sm font-medium', progressView === k ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white')}>
                       <Icon className="h-4 w-4" />{label}
                     </button>
                   ))}
                 </div>
                 <HelpButton title="Progress">
+                  <p><b>Challenge</b>: the weekly review, 7-day average weight against your target band, weekly pace, body fat by scale, sessions and energy, and your plan history.</p>
                   <p><b>This week</b>: body numbers vs a week ago, daily numbers, workouts, the goal scorecard, habit streaks and this month vs last.</p>
                   <p><b>Trends</b>: charts over 30, 60 or 90 days. Gaps are missing data, not zeros.</p>
                   <p><b>Milestones</b>: personal records for lifts and runs. Runs at 1, 2, 5, 10 and 21.1 km are added automatically when you log them.</p>
                 </HelpButton>
               </div>
-              {progressView === 'numbers' && renderWeek()}
+              {progressView === 'challenge' && challenge.challenge && <ChallengeProgress state={challenge} userId={effectiveUserId} readOnly={readOnly} />}
+              {(progressView === 'numbers' || (progressView === 'challenge' && !challenge.challenge)) && renderWeek()}
               {progressView === 'trends' && <TrendsTab rangeData={rangeData} goals={goals} streaks={streaks} range={range} setRange={setRange} />}
               {progressView === 'milestones' && <MilestonesTab userId={effectiveUserId} isReadOnly={isViewingOther} />}
             </div>

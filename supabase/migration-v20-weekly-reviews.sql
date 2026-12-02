@@ -1,0 +1,2 @@
+-- v20: weekly_reviews (one per challenge per completed week: coverage, trends, proposal,
+-- decision). Own: all; household: view. Applied via Supabase MCP as "v20_weekly_reviews".
