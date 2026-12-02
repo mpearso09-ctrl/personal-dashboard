@@ -17,6 +17,7 @@ import { TrainingLogger } from '@/components/fitness/training-logger';
 import { FoodLog } from '@/components/fitness/food-log';
 import { HelpButton } from '@/components/fitness/help-button';
 import { ChallengeProgress } from '@/components/fitness/challenge-progress';
+import { CoachChat } from '@/components/fitness/coach-chat';
 import { createClient } from '@/lib/supabase-browser';
 import { coerceFitnessDaily, coerceSession, metricsOf, workoutSummary } from '@/lib/fitness-metrics';
 import type { FitnessDaily, FitnessGoals, TrainingSession } from '@/lib/types';
@@ -27,7 +28,7 @@ import { useHousehold } from '@/components/household-provider';
 import Link from 'next/link';
 import {
   Dumbbell, Footprints, Flame, Beef, Target, ClipboardList, BarChart3, CalendarDays, Trophy, Plus, Minus, Check,
-  ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Wine, StretchHorizontal, Sunset, HeartPulse, Utensils, LineChart as LineChartIcon,
+  ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Wine, StretchHorizontal, Sunset, HeartPulse, Utensils, LineChart as LineChartIcon, Bot,
 } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
@@ -35,12 +36,13 @@ import {
 // ---------------------------------------------------------------------------
 
 // One Fitness hub: Today / Week (plan + session log) / Food / Progress.
-type TabKey = 'today' | 'week' | 'food' | 'progress';
+type TabKey = 'today' | 'week' | 'food' | 'progress' | 'coach';
 const tabs: { key: TabKey; label: string; icon: typeof Dumbbell }[] = [
   { key: 'today', label: 'Today', icon: ClipboardList },
   { key: 'week', label: 'Week', icon: CalendarDays },
   { key: 'food', label: 'Food', icon: Utensils },
   { key: 'progress', label: 'Progress', icon: LineChartIcon },
+  { key: 'coach', label: 'Coach', icon: Bot },
 ];
 type ProgressView = 'challenge' | 'numbers' | 'trends' | 'milestones';
 
@@ -132,7 +134,7 @@ export default function FitnessPage() {
   useEffect(() => { fetchSyncState(); }, [fetchSyncState]);
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'today' || t === 'week' || t === 'food' || t === 'progress') setActiveTab(t);
+    if (t === 'today' || t === 'week' || t === 'food' || t === 'progress' || t === 'coach') setActiveTab(t);
     if (t === 'trends') { setActiveTab('progress'); setProgressView('trends'); }
     if (t === 'milestones') { setActiveTab('progress'); setProgressView('milestones'); }
   }, []);
@@ -841,6 +843,10 @@ export default function FitnessPage() {
           {activeTab === 'food' && (readOnly
             ? <Card><p className="text-sm text-zinc-400">The food log is personal. Switch to <b>Me</b> to log your own food.</p></Card>
             : <FoodLog />)}
+
+          {activeTab === 'coach' && (readOnly
+            ? <Card><p className="text-sm text-zinc-400">The coach is personal. Switch to <b>Me</b> to use yours.</p></Card>
+            : <CoachChat userId={user.id} />)}
 
           {activeTab === 'progress' && (
             <div className="space-y-4">

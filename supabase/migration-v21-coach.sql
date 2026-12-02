@@ -1,0 +1,2 @@
+-- v21: coach_messages (chat history, source app|bot) and coach_keys (SHA-256 hashes of
+-- personal Grok bot keys). Both own-only. Applied via Supabase MCP as "v21_coach".
