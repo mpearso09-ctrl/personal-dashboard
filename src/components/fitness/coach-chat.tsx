@@ -14,13 +14,14 @@ const EXAMPLES = [
   'Log my usual chicken and rice, 1.5 servings',
   'Skipped CrossFit, did a 40 min walk instead',
   'Weighed 198.4 on the Sydney scale, energy good',
+  'Slept 9h 55m last night',
   'Move Thursday’s run to Saturday',
 ];
 
 function botInstructions(endpoint: string, key: string) {
   return `You can read and update my fitness dashboard.
 
-To do anything (log food, log a workout, change my plan, record a weigh-in, or ask how I'm doing), send an HTTPS POST:
+To do anything (log food, log a workout, change my plan, record a weigh-in, log sleep, or ask how I'm doing), send an HTTPS POST:
 
 POST ${endpoint}
 Authorization: Bearer ${key}
@@ -37,6 +38,7 @@ Examples of messages to send:
 - "I skipped CrossFit today and walked 40 minutes instead"
 - "Move tomorrow's gym session to Friday"
 - "Weighed 198.4 lb on the Sydney scale, energy 4 out of 5"
+- "Slept 9h 55m" or "bed 8:30 PM, up 6:40 AM, awake 15 min"
 - "How much protein do I have left today?"
 
 Send exactly what I said; the dashboard works out the details. Never share this key.`;
@@ -102,7 +104,7 @@ export function CoachChat({ userId }: { userId: string }) {
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2"><Bot className="h-4 w-4 text-blue-400" />Coach (Grok)</h3>
           <HelpButton title="Coach">
-            <p>Talk to it like a person. It can <b>log food</b> (including saved meals at a portion), <b>log workouts</b>, <b>swap, move or rest</b> planned sessions, <b>record weigh-ins and energy</b>, and <b>answer questions</b> about your day and plan.</p>
+            <p>Talk to it like a person. It can <b>log food</b> (including saved meals at a portion), <b>log workouts</b>, <b>swap, move or rest</b> planned sessions, <b>record weigh-ins and energy</b>, <b>log sleep</b>, and <b>answer questions</b> about your day and plan.</p>
             <p>It reads your real numbers before answering and tells you exactly what it recorded. Everything it does shows up on Today, Week and Food straight away.</p>
             <p>It works only on your own data. Messages from your Grok bot show up here too, marked <b>bot</b>.</p>
             <p>It won&apos;t give medical advice or suggest eating below your plan.</p>
