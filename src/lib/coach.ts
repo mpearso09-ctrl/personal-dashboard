@@ -29,6 +29,20 @@ import {
   weighInSystemHint,
   type WeighInPatch,
 } from '@/lib/weigh-in';
+import {
+  LOG_SLEEP_DESCRIPTION,
+  SLEEP_COACH_RULES,
+  lastSleepLog,
+  logSleepSchema,
+  planSleep,
+  sleepConfirmation,
+  sleepRow,
+  sleepSystemHint,
+  withSleepConfirmation,
+  isSleepQuestion,
+  roundSleepHours,
+  type SleepSave,
+} from '@/lib/sleep-log';
 
 /** Grok through the Vercel AI Gateway. Override with COACH_MODEL. */
 export const DEFAULT_COACH_MODEL = 'spacexai/grok-4.3';
@@ -52,7 +66,13 @@ const dayAny = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}$/.tes
  * The coach acts only on the given user's rows. With the session client, row-level security
  * enforces that; with the service client (bot key), every query below filters by userId.
  */
-function coachTools(supabase: SupabaseClient, userId: string, message: string, alreadySaved: { date: string; patch: WeighInPatch } | null) {
+function coachTools(
+  supabase: SupabaseClient,
+  userId: string,
+  message: string,
+  alreadySaved: { date: string; patch: WeighInPatch } | null,
+  alreadySleep: SleepSave | null,
+) {
   const activeChallenge = async () => {
     const { data } = await supabase.from('challenges').select('id, title, start_date, end_date, units').eq('user_id', userId).eq('status', 'active').maybeSingle();
     return data as { id: string; title: string; start_date: string; end_date: string; units: { weight: 'lb' | 'kg' } } | null;
@@ -209,12 +229,34 @@ function coachTools(supabase: SupabaseClient, userId: string, message: string, a
         return writeCheckIn(supabase, userId, d, patch);
       },
     }),
+
+    log_sleep: tool({
+      description: LOG_SLEEP_DESCRIPTION,
+      inputSchema: logSleepSchema,
+      execute: async ({ hours, date }) => {
+        if (isSleepQuestion(message)) {
+          return { ok: false, note: 'This message is a question. Use get_status and do not record sleep.' };
+        }
+        if (alreadySleep) {
+          return { ok: true, saved: sleepRow(userId, alreadySleep.date, alreadySleep.hours), note: 'Sleep already saved.' };
+        }
+        const rounded = hours == null ? null : roundSleepHours(hours);
+        if (rounded == null) return { ok: false, note: 'No sleep duration to record.' };
+        return writeSleep(supabase, userId, day(date), rounded);
+      },
+    }),
   };
 }
 
 async function writeCheckIn(supabase: SupabaseClient, userId: string, date: string, patch: WeighInPatch) {
   if (!hasCheckInFields(patch)) return { ok: false as const, note: 'Nothing to record.' };
   const saved = checkInRow(userId, date, patch);
+  const { error } = await supabase.from('fitness_daily').upsert(saved, { onConflict: 'user_id,date' });
+  return error ? { ok: false as const, note: error.message } : { ok: true as const, saved };
+}
+
+async function writeSleep(supabase: SupabaseClient, userId: string, date: string, hours: number) {
+  const saved = sleepRow(userId, date, hours);
   const { error } = await supabase.from('fitness_daily').upsert(saved, { onConflict: 'user_id,date' });
   return error ? { ok: false as const, note: error.message } : { ok: true as const, saved };
 }
@@ -233,7 +275,8 @@ Today is {TODAY} (Halifax time).
 - Rest days are good. Never shame, never suggest skipping meals, never recommend cutting below the plan's calories.
 - Do not give medical advice or infer hormone levels; suggest a doctor for pain, injury or anything medical.
 - Be brief and direct: one or two sentences, then the key numbers. Confirm exactly what you recorded.
-- ${WEIGH_IN_COACH_RULES}`;
+- ${WEIGH_IN_COACH_RULES}
+- ${SLEEP_COACH_RULES}`;
 
 async function rememberReply(supabase: SupabaseClient, userId: string, reply: string, source: 'app' | 'bot') {
   await supabase.from('coach_messages').insert({ user_id: userId, role: 'assistant', content: reply, source });
@@ -262,6 +305,21 @@ export async function runCoach(
     recorded = plan.patch;
   }
 
+  const sleepPlan = planSleep(text, today);
+  let recordedSleep: SleepSave | null = null;
+  if (sleepPlan.saveNow && sleepPlan.hours != null) {
+    const wrote = await writeSleep(supabase, userId, sleepPlan.date, sleepPlan.hours);
+    if (!wrote.ok) throw new Error(wrote.note);
+    recordedSleep = { date: sleepPlan.date, hours: sleepPlan.hours };
+  }
+
+  const directSaveReply = () => {
+    const parts: string[] = [];
+    if (recorded && hasCheckInFields(recorded)) parts.push(weighInConfirmation(recorded));
+    if (recordedSleep) parts.push(sleepConfirmation(recordedSleep.hours, recordedSleep.date));
+    return parts.length ? parts.join(' ') : null;
+  };
+
   const answerFromReading = async (modelReply: string) => {
     const direct = (plan.askedBodyFat || plan.askedVisceralFat) && !hasUnparsedWeighInDate(text);
     const reading = direct ? await readWeighIn(supabase, userId, plan.date) : null;
@@ -277,9 +335,9 @@ export async function runCoach(
   try {
     const result = await generateText({
       model: coachModel(),
-      system: SYSTEM.replace('{TODAY}', today) + weighInSystemHint(text, plan),
+      system: SYSTEM.replace('{TODAY}', today) + weighInSystemHint(text, plan) + sleepSystemHint(text, sleepPlan),
       messages,
-      tools: coachTools(supabase, userId, text, recorded ? { date: plan.date, patch: recorded } : null),
+      tools: coachTools(supabase, userId, text, recorded ? { date: plan.date, patch: recorded } : null, recordedSleep),
       stopWhen: stepCountIs(6),
     });
     const toolSave = lastCheckIn(result.toolResults.map((item) => ({ toolName: item.toolName, output: item.output })));
@@ -294,15 +352,17 @@ export async function runCoach(
     } else if (toolSave && toolSave.date === plan.date) {
       recorded = { ...recorded, ...missingWeighInFields(toolSave.patch, recorded ?? {}) };
     }
-    const reply = await answerFromReading(result.text?.trim() || '');
+    const toolResults = result.toolResults.map((item) => ({ toolName: item.toolName, output: item.output }));
+    if (!recordedSleep) recordedSleep = lastSleepLog(toolResults);
+    const reply = withSleepConfirmation(await answerFromReading(result.text?.trim() || ''), recordedSleep);
     await rememberReply(supabase, userId, reply, source);
     return reply;
   } catch (err) {
     console.error('coach reply failed', err instanceof Error ? err.message : err);
-    if (recorded && hasCheckInFields(recorded)) {
-      const reply = weighInConfirmation(recorded);
-      await rememberReply(supabase, userId, reply, source);
-      return reply;
+    const direct = directSaveReply();
+    if (direct) {
+      await rememberReply(supabase, userId, direct, source);
+      return direct;
     }
     if ((plan.askedBodyFat || plan.askedVisceralFat) && !hasUnparsedWeighInDate(text)) {
       const reading = await readWeighIn(supabase, userId, plan.date);
