@@ -98,6 +98,9 @@ export interface BudgetCategory {
   status?: 'active' | 'archived';
   archived_at?: string | null;
   external_key?: string | null;
+  category_group?: string | null;
+  funded_from?: string | null;
+  group_sort?: number | null;
   sort_order: number;
   created_at: string;
 }
@@ -200,7 +203,11 @@ export interface Reimbursement {
   paid_at?: string | null;
   paid_source?: 'manual' | 'accountant' | null;
   matched_transaction_id?: string | null;
+  linked_transaction_id?: string | null;
+  reimbursed_by?: 'protocase' | 'frameworks' | 'mmp' | null;
   receipt_ref?: string | null;
+  status?: string | null;
+  entity?: 'personal' | 'frameworks' | 'mmp' | null;
   created_at: string;
 }
 

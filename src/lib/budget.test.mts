@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  accountBalanceSeries,
+  addMonths,
+  advanceCadence,
+  buildPaceSeries,
   categorySpend,
   daysInMonth,
+  debtBalanceSeries,
   expectedPace,
   isActiveStatus,
   latestByAccount,
   matchesEntity,
   monthEnd,
+  netWorthSeries,
   payoffMonth,
   payoffMonths,
   paymentForDebt,
+  projectOccurrences,
   shiftMonth,
+  summedLatestBalance,
 } from './budget.ts';
 
 test('month length and the last calendar day stay on the first-of-month key', () => {
@@ -53,6 +61,94 @@ test('entity filter and archived rows stay out of the lists', () => {
 test('category spend uses transactions, and the rolled-up actual when there are none', () => {
   assert.equal(categorySpend([{ amount: 40, is_transfer: false }, { amount: -5, is_transfer: false }, { amount: 100, is_transfer: true }], 0), 35);
   assert.equal(categorySpend([], 18), 18);
+});
+
+test('cadence steps clamp month ends and bill projection stops at ends_on', () => {
+  assert.equal(addMonths('2027-01-31', 1), '2027-02-28');
+  assert.equal(addMonths('2028-01-31', 1), '2028-02-29');
+  assert.equal(advanceCadence('2027-01-01', 'weekly'), '2027-01-08');
+  assert.equal(advanceCadence('2027-03-15', 'quarterly'), '2027-06-15');
+  const weekly = projectOccurrences(
+    { next_due_date: '2027-12-01', cadence: 'weekly', ends_on: '2027-12-08', amount: 20, direction: 'out', status: 'active' },
+    '2027-12-01',
+    '2027-12-14',
+  );
+  assert.deepEqual(weekly.map((row) => row.date), ['2027-12-01', '2027-12-08']);
+  const caughtUp = projectOccurrences(
+    { next_due_date: '2027-01-01', cadence: 'biweekly', ends_on: null, amount: 10, direction: 'in', status: 'active' },
+    '2027-01-20',
+    '2027-02-02',
+  );
+  assert.deepEqual(caughtUp.map((row) => row.date), ['2027-01-29']);
+  assert.equal(caughtUp[0].direction, 'in');
+  assert.equal(projectOccurrences(
+    { next_due_date: '2027-01-01', cadence: 'monthly', amount: 5, status: 'cancelled' },
+    '2027-01-01',
+    '2027-01-31',
+  ).length, 0);
+});
+
+test('pace projection stops at today and debt months stay empty instead of bridging the gap', () => {
+  const series = buildPaceSeries('2026-01-01', '2026-01-10', 310, new Map([['2026-01-01', 10]]));
+  assert.equal(series[9].actual, 10);
+  assert.equal(series[10].actual, null);
+  assert.equal(series[9].projected, 10);
+  assert.equal(series[30].projected, 31);
+  assert.equal(series[0].ideal, 10);
+  const gaps = debtBalanceSeries(
+    [
+      { debtId: 'a', asOf: '2026-01-15', balance: 100, active: true },
+      { debtId: 'a', asOf: '2026-03-15', balance: 80, active: true },
+      { debtId: 'b', asOf: '2026-01-20', balance: 50, active: true },
+      { debtId: 'b', asOf: '2026-02-01', balance: 40, active: true },
+      { debtId: 'a', asOf: '2026-03-01', balance: 90, active: false },
+    ],
+    ['a', 'b'],
+  );
+  assert.deepEqual(gaps.map((row) => row.month), ['2026-01', '2026-02', '2026-03']);
+  assert.equal(gaps[1].values.a, null);
+  assert.equal(gaps[2].values.a, 80);
+  assert.equal(gaps[2].values.b, null);
+});
+
+test('net worth uses curated entries, keeps estimate gaps, and ignores every account balance', () => {
+  const series = netWorthSeries(
+    [
+      { month: '2026-01-01', value: 10, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: true },
+      { month: '2026-02-01', value: 20, isEstimate: true, itemType: 'asset', itemEntity: 'personal', active: true },
+      { month: '2026-03-01', value: 30, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: true },
+      { month: '2026-03-01', value: 5, isEstimate: false, itemType: 'liability', itemEntity: 'personal', active: true },
+      { month: '2026-03-01', value: 400, isEstimate: false, itemType: 'asset', itemEntity: 'frameworks', active: true },
+      { month: '2026-03-01', value: 999, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: false },
+    ],
+    'personal',
+  );
+  assert.deepEqual(series, [
+    { month: '2026-01', recorded: 10, estimate: null },
+    { month: '2026-02', recorded: null, estimate: 20 },
+    { month: '2026-03', recorded: 25, estimate: null },
+  ]);
+});
+
+test('chequing and sparklines stay on the personal allow-list', () => {
+  const accounts = [
+    { id: 'cheq', last4: '5422', entity: 'personal', status: 'active' },
+    { id: 'joint', last4: '1185', entity: 'personal', status: 'active' },
+    { id: 'fun', last4: '0870', entity: 'personal', status: 'active' },
+    { id: 'fw', last4: '1719', entity: 'personal', status: 'active' },
+    { id: 'mmp', last4: '3220', entity: 'mmp', status: 'active' },
+  ];
+  const balances = [
+    { accountId: 'cheq', date: '2026-12-01', balance: 200 },
+    { accountId: 'joint', date: '2026-12-02', balance: 50 },
+    { accountId: 'fun', date: '2026-12-02', balance: 80 },
+    { accountId: 'fw', date: '2026-12-02', balance: 50000 },
+    { accountId: 'mmp', date: '2026-12-02', balance: 9000 },
+  ];
+  assert.equal(summedLatestBalance(accounts, balances, ['5422', '1185'], 'personal'), 250);
+  assert.equal(summedLatestBalance(accounts, balances, ['5422', '1185'], 'frameworks'), 0);
+  assert.deepEqual(accountBalanceSeries(accounts, balances, ['0870'], 'all'), [{ date: '2026-12-02', balance: 80 }]);
+  assert.equal(accountBalanceSeries(accounts, balances, ['1719', '3220'], 'all').length, 0);
 });
 
 test('latest balance keeps the newest date for each account', () => {

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase-browser';
 import { syncCashInvestments } from '@/lib/net-worth-sync';
 import { useAuth } from '@/components/auth-provider';
@@ -35,6 +36,15 @@ const TAB_ICONS: Record<Tab, React.ReactNode> = {
   'Net Worth': <Landmark className="w-4 h-4" />,
   Reports: <Receipt className="w-4 h-4" />,
 };
+
+function TabFromQuery({ onTab }: { onTab: (tab: Tab) => void }) {
+  const params = useSearchParams();
+  const tab = params.get('tab');
+  useEffect(() => {
+    if (tab && (TABS as readonly string[]).includes(tab)) onTab(tab as Tab);
+  }, [tab, onTab]);
+  return null;
+}
 
 export default function FinancesPage() {
   const { user, loading: authLoading } = useAuth();
@@ -71,6 +81,9 @@ export default function FinancesPage() {
 
   return (
     <div>
+      <Suspense fallback={null}>
+        <TabFromQuery onTab={setActiveTab} />
+      </Suspense>
       <h1 className="text-2xl font-bold text-white mb-6">Finances</h1>
 
       {/* Tab bar */}
