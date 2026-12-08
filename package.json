@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test src/lib/nutrition-estimate.test.mts src/lib/nutrition-meal.test.mts src/lib/action-items.test.mts src/lib/challenge-plan.test.mts src/lib/saved-meals.test.mts src/lib/google-health/report-recipient.test.mts src/lib/weigh-in.test.mts src/lib/sleep-log.test.mts src/lib/tasks.test.mts src/lib/budget.test.mts"
+    "test": "node --experimental-strip-types --test src/lib/nutrition-estimate.test.mts src/lib/nutrition-meal.test.mts src/lib/action-items.test.mts src/lib/challenge-plan.test.mts src/lib/saved-meals.test.mts src/lib/google-health/report-recipient.test.mts src/lib/weigh-in.test.mts src/lib/sleep-log.test.mts src/lib/tasks.test.mts src/lib/budget.test.mts src/lib/budget-story.test.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.9.0",

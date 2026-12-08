@@ -28,6 +28,7 @@ export function ReimbursementsTab({
     reason: '',
     notes: '',
     paid: false,
+    owedBy: '' as '' | 'protocase' | 'frameworks' | 'mmp',
   });
 
   const loadReimbursements = useCallback(async () => {
@@ -54,6 +55,7 @@ export function ReimbursementsTab({
       reason: form.reason,
       notes: form.notes || null,
       paid: form.paid,
+      reimbursed_by: form.owedBy || null,
     };
     const { error } = await supabase.from('reimbursements').insert({
       ...row,
@@ -61,7 +63,7 @@ export function ReimbursementsTab({
       paid_source: form.paid ? 'manual' : null,
     });
     if (error) await supabase.from('reimbursements').insert(row);
-    setForm({ date: getToday(), amount: 0, reason: '', notes: '', paid: false });
+    setForm({ date: getToday(), amount: 0, reason: '', notes: '', paid: false, owedBy: '' });
     await loadReimbursements();
     setSaving(false);
   };
@@ -129,6 +131,19 @@ export function ReimbursementsTab({
               placeholder="Optional"
               onChange={(v) => setForm((f) => ({ ...f, notes: v }))}
             />
+            <label className="flex flex-col gap-1 col-span-2 sm:col-span-1">
+              <span className="text-xs text-zinc-400">Who owes it</span>
+              <select
+                value={form.owedBy}
+                onChange={(event) => setForm((current) => ({ ...current, owedBy: event.target.value as typeof current.owedBy }))}
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-600 min-h-[44px]"
+              >
+                <option value="">Unassigned</option>
+                <option value="protocase">Protocase</option>
+                <option value="frameworks">Frameworks</option>
+                <option value="mmp">MMP</option>
+              </select>
+            </label>
           </div>
           <div className="mt-4 flex items-center justify-between">
             <label className="flex items-center gap-2 text-sm text-zinc-400 cursor-pointer">
@@ -191,7 +206,11 @@ export function ReimbursementsTab({
                 </div>
                 <div className="text-xs text-zinc-500 mt-0.5">
                   {formatDate(r.date)}
+                  {r.reimbursed_by === 'protocase' && ' · Protocase'}
+                  {r.reimbursed_by === 'frameworks' && ' · Frameworks'}
+                  {r.reimbursed_by === 'mmp' && ' · MMP'}
                   {r.notes && <> &middot; {r.notes}</>}
+                  {r.linked_transaction_id && ' · Linked charge'}
                 </div>
               </div>
               <div className="flex items-center gap-3">
