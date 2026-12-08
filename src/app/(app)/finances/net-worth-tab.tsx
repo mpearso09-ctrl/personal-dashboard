@@ -8,6 +8,7 @@ import { formatCurrency, getToday, cn } from '@/lib/utils';
 import type { NetWorthItem, NetWorthEntry } from '@/lib/types';
 
 import { DEFAULT_NET_WORTH_ASSETS, DEFAULT_NET_WORTH_LIABILITIES } from '@/lib/types';
+import { isActiveStatus } from '@/lib/budget';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { Plus, Check, X, Trash2, Settings } from 'lucide-react';
 import { InlineEdit, InputField, SaveButton, getMonthStart } from './shared';
@@ -50,7 +51,7 @@ export function NetWorthTab({
       .select('*')
       .eq('household_id', householdId)
       .order('sort_order');
-    if (data) setItems(data);
+    if (data) setItems(data.filter((row: NetWorthItem) => isActiveStatus(row.status)));
   }, [householdId]);
 
   const loadEntriesForMonth = useCallback(
@@ -132,8 +133,9 @@ export function NetWorthTab({
     await loadItems();
   };
 
-  const deleteItem = async (itemId: string) => {
-    await supabase.from('net_worth_items').delete().eq('id', itemId);
+  const archiveItem = async (itemId: string) => {
+    const { error } = await supabase.from('net_worth_items').update({ status: 'archived' }).eq('id', itemId);
+    if (error) return;
     setDeleteConfirm(null);
     await loadAll();
   };
@@ -170,7 +172,9 @@ export function NetWorthTab({
   // Compute trend chart data
   const trendData = (() => {
     const byMonth: Record<string, { assets: number; liabilities: number }> = {};
+    const activeIds = new Set(items.map((item) => item.id));
     allEntries.forEach((e) => {
+      if (!activeIds.has(e.item_id)) return;
       if (!byMonth[e.month]) byMonth[e.month] = { assets: 0, liabilities: 0 };
       const type = e.net_worth_items?.type;
       if (type === 'asset') {
@@ -208,9 +212,9 @@ export function NetWorthTab({
               <>
                 {deleteConfirm === item.id ? (
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-red-400">Delete?</span>
+                    <span className="text-xs text-red-400">Archive?</span>
                     <button
-                      onClick={() => deleteItem(item.id)}
+                      onClick={() => archiveItem(item.id)}
                       className="p-2.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-400 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
                     >
                       <Check className="w-3 h-3" />

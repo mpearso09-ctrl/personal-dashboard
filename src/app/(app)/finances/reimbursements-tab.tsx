@@ -46,7 +46,7 @@ export function ReimbursementsTab({
   const handleAdd = async () => {
     if (!form.reason || form.amount <= 0) return;
     setSaving(true);
-    await supabase.from('reimbursements').insert({
+    const row = {
       user_id: userId,
       household_id: householdId,
       date: form.date,
@@ -54,14 +54,26 @@ export function ReimbursementsTab({
       reason: form.reason,
       notes: form.notes || null,
       paid: form.paid,
+    };
+    const { error } = await supabase.from('reimbursements').insert({
+      ...row,
+      paid_at: form.paid ? new Date().toISOString() : null,
+      paid_source: form.paid ? 'manual' : null,
     });
+    if (error) await supabase.from('reimbursements').insert(row);
     setForm({ date: getToday(), amount: 0, reason: '', notes: '', paid: false });
     await loadReimbursements();
     setSaving(false);
   };
 
   const togglePaid = async (id: string, currentPaid: boolean) => {
-    await supabase.from('reimbursements').update({ paid: !currentPaid }).eq('id', id);
+    const paid = !currentPaid;
+    const { error } = await supabase.from('reimbursements').update({
+      paid,
+      paid_at: paid ? new Date().toISOString() : null,
+      paid_source: paid ? 'manual' : null,
+    }).eq('id', id);
+    if (error) await supabase.from('reimbursements').update({ paid }).eq('id', id);
     await loadReimbursements();
   };
 
@@ -172,6 +184,9 @@ export function ReimbursementsTab({
                     <span className="text-xs bg-emerald-600/20 text-emerald-400 px-2 py-0.5 rounded-full">
                       Paid
                     </span>
+                  )}
+                  {r.paid_source === 'accountant' && (
+                    <span className="text-xs text-blue-400">auto-matched</span>
                   )}
                 </div>
                 <div className="text-xs text-zinc-500 mt-0.5">

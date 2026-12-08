@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { cn, getToday, shiftDate } from '@/lib/utils';
 import type {
   BudgetCategory,
@@ -346,6 +347,18 @@ export function getPastMonths(n: number): string[] {
     d.setMonth(d.getMonth() - 1);
   }
   return months;
+}
+
+export function HistoryBanner() {
+  return (
+    <p className="rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 py-2 text-sm text-zinc-300">
+      History, read-only. New budget is automatic on the{' '}
+      <Link href="/budget" className="text-blue-400 underline">
+        Budget page
+      </Link>
+      .
+    </p>
+  );
 }
 
 export function formatMonthLabel(month: string): string {

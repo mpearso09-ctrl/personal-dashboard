@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Dumbbell,
   DollarSign,
+  PiggyBank,
   Settings,
   LogOut,
   Sun,
@@ -27,6 +28,7 @@ const navItems = [
   { href: '/tasks', label: 'Tasks', icon: ListTodo },
   { href: '/fitness', label: 'Fitness', icon: Dumbbell },
   { href: '/finances', label: 'Finances', icon: DollarSign },
+  { href: '/budget', label: 'Budget', icon: PiggyBank },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 

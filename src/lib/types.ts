@@ -91,6 +91,13 @@ export interface BudgetCategory {
   monthly_amount: number;
   frequency: 'monthly' | 'weekly' | 'biweekly' | 'annual';
   scope?: 'personal' | 'business';
+  entity?: 'personal' | 'frameworks' | 'mmp';
+  kind?: 'spending' | 'bill' | 'subscription' | 'savings' | 'debt' | 'income' | 'transfer';
+  is_fixed?: boolean;
+  due_day?: number | null;
+  status?: 'active' | 'archived';
+  archived_at?: string | null;
+  external_key?: string | null;
   sort_order: number;
   created_at: string;
 }
@@ -121,6 +128,11 @@ export interface Account {
   currency: AccountCurrency;
   account_type: AccountType;
   scope: AccountScope;
+  entity?: 'personal' | 'frameworks' | 'mmp';
+  last4?: string | null;
+  institution?: string | null;
+  external_account_id?: string | null;
+  status?: 'active' | 'archived';
   created_at: string;
 }
 
@@ -155,6 +167,9 @@ export interface NetWorthItem {
   type: 'asset' | 'liability';
   name: string;
   sort_order: number;
+  entity?: 'personal' | 'frameworks' | 'mmp';
+  auto_source?: string | null;
+  status?: 'active' | 'archived';
   created_at: string;
 }
 
@@ -165,6 +180,9 @@ export interface NetWorthEntry {
   item_id: string;
   month: string;
   value: number;
+  source?: 'manual' | 'accountant' | 'estimate';
+  is_estimate?: boolean;
+  note?: string | null;
   created_at: string;
 }
 
@@ -179,6 +197,10 @@ export interface Reimbursement {
   reason: string;
   notes: string | null;
   paid: boolean;
+  paid_at?: string | null;
+  paid_source?: 'manual' | 'accountant' | null;
+  matched_transaction_id?: string | null;
+  receipt_ref?: string | null;
   created_at: string;
 }
 
@@ -229,28 +251,6 @@ export const TIER_TARGETS: Record<Investment['tier'], number> = {
   stability_liquidity: 0.25,
   asymmetric_upside: 0.05,
 };
-
-export const DEFAULT_BUDGET_CATEGORIES = [
-  { name: 'Essentials', monthly_amount: 5600 },
-  { name: 'Investments', monthly_amount: 2800 },
-  { name: 'Savings', monthly_amount: 700 },
-  { name: 'Debt', monthly_amount: 3500 },
-  { name: 'Fun', monthly_amount: 1400 },
-];
-
-export const DEFAULT_ACCOUNTS: {
-  name: string;
-  currency: AccountCurrency;
-  account_type: AccountType;
-  scope: AccountScope;
-}[] = [
-  { name: 'Personal Chequing', currency: 'CAD', account_type: 'chequing', scope: 'personal' },
-  { name: 'Personal Savings', currency: 'CAD', account_type: 'savings', scope: 'personal' },
-  { name: 'Frameworks Chequing', currency: 'CAD', account_type: 'chequing', scope: 'business' },
-  { name: 'Frameworks Savings', currency: 'CAD', account_type: 'savings', scope: 'business' },
-  { name: 'I-Trade Investments', currency: 'CAD', account_type: 'investments', scope: 'personal' },
-  { name: 'Crypto/Kraken', currency: 'CAD', account_type: 'investments', scope: 'personal' },
-];
 
 export const DEFAULT_NET_WORTH_ASSETS = [
   'Cash + Investments',
@@ -656,14 +656,6 @@ export const PROGRAM: ProgramDay[] = [
       },
     ],
   },
-];
-
-export const DEFAULT_INCOME_CATEGORIES = [
-  'Protocase Salary',
-  'Frameworks Revenue',
-  'MMP Revenue',
-  'Reimbursements',
-  'Other',
 ];
 
 // ---- Reports ----
