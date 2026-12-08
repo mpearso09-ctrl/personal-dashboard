@@ -14,6 +14,7 @@ import { NutritionSummary } from '@/components/nutrition-summary';
 import { UpdatedAgo } from '@/components/updated-ago';
 import { formatCurrency, getToday, getDayOfChallenge, shiftDate, APP_TIME_ZONE, cn, toNumber, latestTimestamp } from '@/lib/utils';
 import { fetchUsdCadRate, toCad } from '@/lib/fx';
+import { isActiveStatus } from '@/lib/budget';
 import { coerceFitnessDaily, coerceSession, metricsOf } from '@/lib/fitness-metrics';
 import type {
   FitnessDaily, FitnessGoals, Account, AccountBalance,
@@ -544,10 +545,13 @@ function FinanceSection({ householdId }: { householdId: string }) {
 
       // Personal-only: business-tagged budget/income categories are excluded from the dashboard
       const [bCatRes, iCatRes] = await Promise.all([
-        supabase.from('budget_categories').select('id, scope').eq('household_id', householdId),
+        supabase.from('budget_categories').select('id, scope, status').eq('household_id', householdId),
         supabase.from('income_categories').select('id, scope').eq('household_id', householdId),
       ]);
-      const personalBudgetIds = new Set((bCatRes.data ?? []).filter((c) => (c.scope ?? 'personal') === 'personal').map((c) => c.id));
+      const budgetCats = bCatRes.error
+        ? (await supabase.from('budget_categories').select('id, scope').eq('household_id', householdId)).data
+        : bCatRes.data;
+      const personalBudgetIds = new Set((budgetCats ?? []).filter((c) => isActiveStatus((c as { status?: string | null }).status) && (c.scope ?? 'personal') === 'personal').map((c) => c.id));
       const personalIncomeIds = new Set((iCatRes.data ?? []).filter((c) => (c.scope ?? 'personal') === 'personal').map((c) => c.id));
       type AmountRow = { amount: number; category_id: string; created_at?: string | null };
       const personalRows = (rows: AmountRow[] | null, ids: Set<string>) => (rows ?? []).filter((row) => ids.has(row.category_id));
@@ -570,7 +574,7 @@ function FinanceSection({ householdId }: { householdId: string }) {
         supabase.from('income_daily').select('amount, category_id, created_at').eq('household_id', householdId).gte('date', prevMonthStart).lte('date', prevMonthEnd),
         supabase.from('accounts').select('*').eq('household_id', householdId).order('sort_order'),
         supabase.from('account_balances').select('*').eq('household_id', householdId).order('date', { ascending: false }),
-        supabase.from('net_worth_entries').select('*, net_worth_items(type)').eq('household_id', householdId).order('month', { ascending: false }),
+        supabase.from('net_worth_entries').select('*, net_worth_items(type, status)').eq('household_id', householdId).order('month', { ascending: false }),
         supabase.from('net_worth_items').select('*').eq('household_id', householdId),
       ]);
 
@@ -582,12 +586,16 @@ function FinanceSection({ householdId }: { householdId: string }) {
       ]);
 
       // Net worth computation helper
-      type NWEntry = NetWorthEntry & { net_worth_items: { type: string } | null };
-      const allNwEntries: NWEntry[] = nwEntriesRes.data ?? [];
+      type NWEntry = NetWorthEntry & { net_worth_items: { type: string; status?: string | null } | null };
+      const nwRows = nwEntriesRes.error
+        ? (await supabase.from('net_worth_entries').select('*, net_worth_items(type)').eq('household_id', householdId).order('month', { ascending: false })).data
+        : nwEntriesRes.data;
+      const allNwEntries: NWEntry[] = nwRows ?? [];
 
       function computeNetWorth(entries: NWEntry[]): number {
-        const assets = entries.filter((e) => e.net_worth_items?.type === 'asset').reduce((s, e) => s + Number(e.value), 0);
-        const liabilities = entries.filter((e) => e.net_worth_items?.type === 'liability').reduce((s, e) => s + Number(e.value), 0);
+        const listed = entries.filter((e) => isActiveStatus(e.net_worth_items?.status));
+        const assets = listed.filter((e) => e.net_worth_items?.type === 'asset').reduce((s, e) => s + Number(e.value), 0);
+        const liabilities = listed.filter((e) => e.net_worth_items?.type === 'liability').reduce((s, e) => s + Number(e.value), 0);
         return assets - liabilities;
       }
 
@@ -610,7 +618,7 @@ function FinanceSection({ householdId }: { householdId: string }) {
       // Account balances — latest per account, converted to CAD
       const fxState = await fetchUsdCadRate();
       const allBalances: AccountBalance[] = balancesRes.data ?? [];
-      const accts: Account[] = accountsRes.data ?? [];
+      const accts: Account[] = (accountsRes.data ?? []).filter((account) => isActiveStatus(account.status));
       const latestBalances: { account: Account; balance: number | null; updatedAt: string | null }[] = accts.map((acct) => {
         const bal = allBalances.find((b) => b.account_id === acct.id);
         return {

@@ -7,15 +7,13 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatCurrencyDecimal, formatDate, getToday, cn, fetchAllRows } from '@/lib/utils';
 import type { Account, AccountCurrency, AccountType, AccountScope, AccountBalance } from '@/lib/types';
 import { useUsdCad, convert, toCad } from '@/lib/fx';
-import { DEFAULT_ACCOUNTS, ACCOUNT_TYPE_LABELS, ACCOUNT_SCOPE_LABELS } from '@/lib/types';
+import { ACCOUNT_TYPE_LABELS } from '@/lib/types';
+import { isActiveStatus } from '@/lib/budget';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { Plus, Check, X, Trash2, Settings } from 'lucide-react';
-import { CashView, CashViewToggle, InlineEdit, InputField, SCOPE_COLORS, SaveButton, TYPE_COLORS, TrendRow, getDaysAgo, getYesterday } from './shared';
+import { CashView, CashViewToggle, HistoryBanner, SCOPE_COLORS, TYPE_COLORS, TrendRow, getDaysAgo, getYesterday } from './shared';
 
 export function CashFlowTab({
-  userId,
   householdId,
-  canEdit,
 }: {
   userId: string;
   householdId: string;
@@ -23,21 +21,10 @@ export function CashFlowTab({
 }) {
   const supabase = createClient();
   const fx = useUsdCad();
-  const [saving, setSaving] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [date, setDate] = useState(getToday());
-  const [balances, setBalances] = useState<Record<string, number>>({});
   const [todayBalances, setTodayBalances] = useState<Record<string, number>>({});
   const [yesterdayBalances, setYesterdayBalances] = useState<Record<string, number>>({});
   const [trendRows, setTrendRows] = useState<TrendRow[]>([]);
-  const [newAccount, setNewAccount] = useState<{
-    name: string;
-    currency: AccountCurrency;
-    account_type: AccountType;
-    scope: AccountScope;
-  }>({ name: '', currency: 'CAD', account_type: 'chequing', scope: 'personal' });
-  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   // Per-balance display currency override (defaults to the account's native currency)
   const [displayCcy, setDisplayCcy] = useState<Record<string, AccountCurrency>>({});
   const [cashView, setCashView] = useState<CashView>('total');
@@ -48,7 +35,7 @@ export function CashFlowTab({
       .select('*')
       .eq('household_id', householdId)
       .order('sort_order');
-    if (data) setAccounts(data);
+    if (data) setAccounts(data.filter((row: Account) => isActiveStatus(row.status)));
   }, [householdId]);
 
   const loadBalancesForDate = useCallback(
@@ -95,86 +82,15 @@ export function CashFlowTab({
     setTrendRows(rows);
   }, [householdId]);
 
-  const loadFormBalances = useCallback(async () => {
-    const bals = await loadBalancesForDate(date);
-    setBalances(bals);
-  }, [date, loadBalancesForDate]);
-
   const loadAll = useCallback(async () => {
     await loadAccounts();
-    await loadFormBalances();
     await loadDashboardData();
     await loadTrendData();
-  }, [loadAccounts, loadFormBalances, loadDashboardData, loadTrendData]);
+  }, [loadAccounts, loadDashboardData, loadTrendData]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
-
-  useEffect(() => {
-    loadFormBalances();
-  }, [date, loadFormBalances]);
-
-  const handleSave = async () => {
-    setSaving(true);
-    for (const acc of accounts) {
-      const balance = balances[acc.id];
-      if (balance !== undefined) {
-        await supabase.from('account_balances').upsert(
-          {
-            user_id: userId,
-            household_id: householdId,
-            account_id: acc.id,
-            date,
-            balance,
-          },
-          { onConflict: 'household_id,account_id,date' }
-        );
-      }
-    }
-    await loadAll();
-    setSaving(false);
-  };
-
-  const addAccount = async () => {
-    if (!newAccount.name.trim()) return;
-    await supabase.from('accounts').insert({
-      user_id: userId,
-      household_id: householdId,
-      name: newAccount.name.trim(),
-      sort_order: accounts.length,
-      currency: newAccount.currency,
-      account_type: newAccount.account_type,
-      scope: newAccount.scope,
-    });
-    setNewAccount({ name: '', currency: 'CAD', account_type: 'chequing', scope: 'personal' });
-    await loadAccounts();
-  };
-
-  const deleteAccount = async (accId: string) => {
-    await supabase.from('accounts').delete().eq('id', accId);
-    setDeleteConfirm(null);
-    await loadAll();
-  };
-
-  const seedDefaults = async () => {
-    const rows = DEFAULT_ACCOUNTS.map((acc, i) => ({
-      user_id: userId,
-      household_id: householdId,
-      name: acc.name,
-      sort_order: i,
-      currency: acc.currency,
-      account_type: acc.account_type,
-      scope: acc.scope,
-    }));
-    await supabase.from('accounts').insert(rows);
-    await loadAll();
-  };
-
-  const updateAccount = async (accId: string, patch: Partial<Account>) => {
-    await supabase.from('accounts').update(patch).eq('id', accId);
-    await loadAll();
-  };
 
   // ── Derived (all totals converted to CAD) ──
 
@@ -213,7 +129,9 @@ export function CashFlowTab({
       string,
       { total: number; business: number; personal: number; chequing: number; savings: number; investments: number; allowance: number; perAccount: Record<string, number> }
     > = {};
+    const activeIds = new Set(accounts.map((account) => account.id));
     for (const b of trendRows) {
+      if (!activeIds.has(b.account_id)) continue;
       const meta = b.accounts;
       const cad = toCad(Number(b.balance), meta?.currency ?? 'CAD', fx.rate);
       if (!byDate[b.date]) {
@@ -239,7 +157,7 @@ export function CashFlowTab({
         Investments: v.investments,
         ...v.perAccount,
       })) as (Record<string, unknown> & { date: string })[];
-  }, [trendRows, fx.rate]);
+  }, [trendRows, fx.rate, accounts]);
 
   const accountNames = visibleAccounts.map((a) => a.name);
 
@@ -272,220 +190,13 @@ export function CashFlowTab({
 
   const fxNote = `USD→CAD ${fx.rate.toFixed(4)}${fx.isLive ? ' · live' : fx.asOf ? ` · as of ${fx.asOf}` : ' · offline default'}`;
 
-  const selectCls =
-    'px-2 py-1.5 bg-zinc-900 border border-zinc-700 rounded-md text-xs text-white focus:outline-none focus:border-blue-500';
-
   return (
     <div className="space-y-6">
-      {/* Settings toggle */}
-      <div className="flex justify-end">
-        <button
-          onClick={() => setShowSettings(!showSettings)}
-          className="flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors min-h-[44px] px-2"
-        >
-          <Settings className="w-4 h-4" />
-          {showSettings ? 'Hide Settings' : 'Manage Accounts'}
-        </button>
-      </div>
+      <HistoryBanner />
 
-      {/* Account management */}
-      {showSettings && (
+      {accounts.length === 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle>Accounts</CardTitle>
-          </CardHeader>
-
-          {accounts.length === 0 && (
-            <div className="text-center py-6">
-              <p className="text-zinc-400 mb-4">No accounts yet.</p>
-              {canEdit && (
-                <button
-                  onClick={seedDefaults}
-                  className="flex items-center gap-2 mx-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  Seed Defaults
-                </button>
-              )}
-            </div>
-          )}
-
-          {accounts.length > 0 && (
-            <div className="space-y-2 mb-4">
-              {accounts.map((acc) => (
-                <div
-                  key={acc.id}
-                  className="flex flex-wrap items-center justify-between gap-2 bg-zinc-800 rounded-lg p-3"
-                >
-                  <InlineEdit
-                    value={acc.name}
-                    onSave={(v) => updateAccount(acc.id, { name: v })}
-                    className="text-sm font-medium text-white"
-                    disabled={!canEdit}
-                  />
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {canEdit ? (
-                      <>
-                        <select
-                          value={acc.scope}
-                          onChange={(e) => updateAccount(acc.id, { scope: e.target.value as AccountScope })}
-                          className={selectCls}
-                        >
-                          {Object.entries(ACCOUNT_SCOPE_LABELS).map(([v, l]) => (
-                            <option key={v} value={v}>{l}</option>
-                          ))}
-                        </select>
-                        <select
-                          value={acc.account_type}
-                          onChange={(e) => updateAccount(acc.id, { account_type: e.target.value as AccountType })}
-                          className={selectCls}
-                        >
-                          {Object.entries(ACCOUNT_TYPE_LABELS).map(([v, l]) => (
-                            <option key={v} value={v}>{l}</option>
-                          ))}
-                        </select>
-                        <select
-                          value={acc.currency}
-                          onChange={(e) => updateAccount(acc.id, { currency: e.target.value as AccountCurrency })}
-                          className={selectCls}
-                        >
-                          <option value="CAD">CAD</option>
-                          <option value="USD">USD</option>
-                        </select>
-                      </>
-                    ) : (
-                      <span className="text-xs text-zinc-400">
-                        {ACCOUNT_SCOPE_LABELS[acc.scope]} · {ACCOUNT_TYPE_LABELS[acc.account_type]} · {acc.currency}
-                      </span>
-                    )}
-                    {canEdit && (
-                      <>
-                        {deleteConfirm === acc.id ? (
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-red-400">Delete?</span>
-                            <button
-                              onClick={() => deleteAccount(acc.id)}
-                              className="p-2.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-400 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                            >
-                              <Check className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => setDeleteConfirm(null)}
-                              className="p-2.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-zinc-400 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setDeleteConfirm(acc.id)}
-                            className="p-2.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-zinc-400 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {canEdit && (
-            <div className="flex flex-wrap items-end gap-3 pt-3 border-t border-zinc-800">
-              <InputField
-                label="Account Name"
-                type="text"
-                value={newAccount.name}
-                onChange={(v) => setNewAccount((a) => ({ ...a, name: v }))}
-                placeholder="e.g. Savings Account"
-                className="flex-1 min-w-[180px]"
-              />
-              <div className="flex flex-col gap-1">
-                <label className="text-xs text-zinc-400">Owner</label>
-                <select
-                  value={newAccount.scope}
-                  onChange={(e) => setNewAccount((a) => ({ ...a, scope: e.target.value as AccountScope }))}
-                  className={cn(selectCls, 'py-2.5 min-h-[44px]')}
-                >
-                  {Object.entries(ACCOUNT_SCOPE_LABELS).map(([v, l]) => (
-                    <option key={v} value={v}>{l}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs text-zinc-400">Type</label>
-                <select
-                  value={newAccount.account_type}
-                  onChange={(e) => setNewAccount((a) => ({ ...a, account_type: e.target.value as AccountType }))}
-                  className={cn(selectCls, 'py-2.5 min-h-[44px]')}
-                >
-                  {Object.entries(ACCOUNT_TYPE_LABELS).map(([v, l]) => (
-                    <option key={v} value={v}>{l}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs text-zinc-400">Currency</label>
-                <select
-                  value={newAccount.currency}
-                  onChange={(e) => setNewAccount((a) => ({ ...a, currency: e.target.value as AccountCurrency }))}
-                  className={cn(selectCls, 'py-2.5 min-h-[44px]')}
-                >
-                  <option value="CAD">CAD</option>
-                  <option value="USD">USD</option>
-                </select>
-              </div>
-              <button
-                onClick={addAccount}
-                disabled={!newAccount.name.trim()}
-                className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px]"
-              >
-                <Plus className="w-4 h-4" />
-                Add
-              </button>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {/* Daily balance entry */}
-      {accounts.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Daily Balance Entry</CardTitle>
-          </CardHeader>
-          <div className="mb-4">
-            <InputField
-              label="Date"
-              type="date"
-              value={date}
-              onChange={setDate}
-              className="w-48"
-              disabled={!canEdit}
-            />
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-            {accounts.map((acc) => (
-              <InputField
-                key={acc.id}
-                label={acc.currency === 'USD' ? `${acc.name} (USD)` : acc.name}
-                value={balances[acc.id] ?? ''}
-                step="0.01"
-                placeholder="0.00"
-                disabled={!canEdit}
-                onChange={(v) =>
-                  setBalances((b) => ({ ...b, [acc.id]: parseFloat(v) || 0 }))
-                }
-              />
-            ))}
-          </div>
-          {canEdit && (
-            <div className="mt-4 flex justify-end">
-              <SaveButton saving={saving} onClick={handleSave} />
-            </div>
-          )}
+          <p className="text-center text-zinc-400 py-6">No account history yet.</p>
         </Card>
       )}
 

@@ -6,6 +6,7 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatCurrency, cn, getToday } from '@/lib/utils';
 import type { MonthlyReport, ReportData, ReportRecipient, ReportMonthlyTrend } from '@/lib/types';
 import { fetchUsdCadRate, toCad, type Currency } from '@/lib/fx';
+import { isActiveStatus } from '@/lib/budget';
 import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip,
   ResponsiveContainer, CartesianGrid, Legend,
@@ -91,6 +92,10 @@ async function generateReportData(
     supabase.from('account_balances').select('*').eq('household_id', householdId).gte('date', prevMonthStart).lte('date', prevMonthEnd).order('date', { ascending: false }),
   ]);
 
+  const listedCategories = (budgetCategories ?? []).filter((row) => isActiveStatus(row.status));
+  const listedItems = (nwItems ?? []).filter((row) => isActiveStatus(row.status));
+  const listedAccounts = (accounts ?? []).filter((row) => isActiveStatus(row.status));
+
   // Income totals
   const incomeTotal = (incomeEntries ?? []).reduce((s, e) => s + e.amount, 0);
   const incomeBreakdown = (incomeCategories ?? []).map((c) => ({
@@ -101,7 +106,7 @@ async function generateReportData(
   // Spending totals
   const spendingTotal = (budgetEntries ?? []).reduce((s, e) => s + e.amount, 0);
   const FREQ_MULT: Record<string, number> = { monthly: 1, weekly: 4.333, biweekly: 2.167, annual: 1 / 12 };
-  const spendingBreakdown = (budgetCategories ?? [])
+  const spendingBreakdown = listedCategories
     .map((c) => {
       const budgeted = Math.round(c.monthly_amount * (FREQ_MULT[c.frequency ?? 'monthly'] ?? 1));
       const actual = Math.round((budgetEntries ?? []).filter((e) => e.category_id === c.id).reduce((s, e) => s + e.amount, 0));
@@ -118,13 +123,13 @@ async function generateReportData(
   const currMap = nwEntryMap(nwCurr ?? []);
   const prevMap = nwEntryMap(nwPrev ?? []);
 
-  const assets = (nwItems ?? []).filter((i) => i.type === 'asset').map((i) => ({
+  const assets = listedItems.filter((i) => i.type === 'asset').map((i) => ({
     name: i.name,
     prev: prevMap[i.id] ?? 0,
     current: currMap[i.id] ?? 0,
     change: (currMap[i.id] ?? 0) - (prevMap[i.id] ?? 0),
   }));
-  const liabilities = (nwItems ?? []).filter((i) => i.type === 'liability').map((i) => ({
+  const liabilities = listedItems.filter((i) => i.type === 'liability').map((i) => ({
     name: i.name,
     prev: prevMap[i.id] ?? 0,
     current: currMap[i.id] ?? 0,
@@ -142,13 +147,13 @@ async function generateReportData(
   // Cash accounts — latest balance per account within month, converted to CAD
   const fxState = await fetchUsdCadRate();
   const accCurrency: Record<string, Currency> = {};
-  for (const a of accounts ?? []) accCurrency[a.id] = (a.currency as Currency) ?? 'CAD';
+  for (const a of listedAccounts) accCurrency[a.id] = (a.currency as Currency) ?? 'CAD';
   const balToCad = (acctId: string, v: number) => toCad(v, accCurrency[acctId] ?? 'CAD', fxState.rate);
 
   const latestBalanceForAccount = (balances: { account_id: string; balance: number }[], acctId: string) =>
     (balances ?? []).find((b) => b.account_id === acctId)?.balance ?? 0;
 
-  const cashAccounts = (accounts ?? []).map((a) => ({
+  const cashAccounts = listedAccounts.map((a) => ({
     name: a.currency === 'USD' ? `${a.name} (USD→CAD)` : a.name,
     balance: balToCad(a.id, latestBalanceForAccount(balancesCurr ?? [], a.id)),
     prevBalance: balToCad(a.id, latestBalanceForAccount(balancesPrev ?? [], a.id)),
@@ -180,8 +185,8 @@ async function generateReportData(
     // Net worth for this month
     const mnwMap: Record<string, number> = {};
     for (const e of (trendNW ?? []).filter((e) => e.month === mStart)) mnwMap[e.item_id] = e.value;
-    const mAssets = (nwItems ?? []).filter((i) => i.type === 'asset').reduce((s, i) => s + (mnwMap[i.id] ?? 0), 0);
-    const mLiab = (nwItems ?? []).filter((i) => i.type === 'liability').reduce((s, i) => s + (mnwMap[i.id] ?? 0), 0);
+    const mAssets = listedItems.filter((i) => i.type === 'asset').reduce((s, i) => s + (mnwMap[i.id] ?? 0), 0);
+    const mLiab = listedItems.filter((i) => i.type === 'liability').reduce((s, i) => s + (mnwMap[i.id] ?? 0), 0);
     const nw = mAssets - mLiab;
 
     // Total debt
@@ -195,7 +200,7 @@ async function generateReportData(
     const totalCash = Object.values(cashMap).reduce((s, v) => s + v, 0);
 
     // Spending by category
-    const spendingByCategory = (budgetCategories ?? []).map((c) => ({
+    const spendingByCategory = listedCategories.map((c) => ({
       name: c.name,
       amount: (trendBudget ?? []).filter((e) => e.category_id === c.id && e.date >= mStart && e.date <= mEnd).reduce((s, e) => s + e.amount, 0),
     })).filter((b) => b.amount > 0);

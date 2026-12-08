@@ -17,6 +17,7 @@ import type {
   IncomeDailyEntry,
 } from '@/lib/types';
 import { useUsdCad, toCad } from '@/lib/fx';
+import { isActiveStatus } from '@/lib/budget';
 import {
   BarChart, Bar, PieChart, Pie, Cell, LineChart, Line,
   XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, CartesianGrid,
@@ -202,14 +203,14 @@ export default function FinanceOverview({ householdId }: { householdId: string }
       supabase.from('net_worth_entries').select('*').eq('household_id', householdId).order('month'),
     ]);
 
-    setCategories(catRes.data ?? []);
+    setCategories((catRes.data ?? []).filter((row) => isActiveStatus(row.status)));
     setBudgetEntries(budgetRes.data ?? []);
     setIncomeCategories(incCatRes.data ?? []);
     setIncomeEntries(incRes.data ?? []);
-    setAccounts(accRes.data ?? []);
+    setAccounts((accRes.data ?? []).filter((row) => isActiveStatus(row.status)));
     setBalances(balRows);
     setAllBalances(allBalRows);
-    setNwItems(nwItemRes.data ?? []);
+    setNwItems((nwItemRes.data ?? []).filter((row) => isActiveStatus(row.status)));
     setNwEntries(nwEntryRes.data ?? []);
     setLoading(false);
   }, [householdId, startDate, today]);

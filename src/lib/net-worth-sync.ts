@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchAllRows } from '@/lib/utils';
 import { fetchUsdCadRate, toCad } from '@/lib/fx';
+import { isActiveStatus } from '@/lib/budget';
 
 // Net Worth "Cash + Investments" is filled automatically from the daily account
 // balances: for each month, the last balance of every personal account (business
@@ -20,20 +21,37 @@ export async function syncCashInvestments(
   userId: string
 ): Promise<void> {
   try {
-    const { data: item } = await supabase
+    const itemResult = await supabase
       .from('net_worth_items')
-      .select('id')
+      .select('id, status')
       .eq('household_id', householdId)
       .eq('name', CASH_INV_ITEM_NAME)
       .maybeSingle();
-    if (!item) return;
+    const item = (itemResult.error
+      ? (await supabase
+          .from('net_worth_items')
+          .select('id')
+          .eq('household_id', householdId)
+          .eq('name', CASH_INV_ITEM_NAME)
+          .maybeSingle()).data
+      : itemResult.data) as { id: string; status?: string | null } | null;
+    if (!item || !isActiveStatus(item.status)) return;
 
-    const { data: accounts } = await supabase
+    const withStatus = await supabase
       .from('accounts')
-      .select('id, currency, scope')
+      .select('id, currency, scope, status')
       .eq('household_id', householdId)
       .eq('scope', 'personal');
-    if (!accounts?.length) return;
+    const accountResult = withStatus.error
+      ? await supabase
+          .from('accounts')
+          .select('id, currency, scope')
+          .eq('household_id', householdId)
+          .eq('scope', 'personal')
+      : withStatus;
+    const accounts = ((accountResult.data ?? []) as { id: string; currency?: string | null; scope?: string | null; status?: string | null }[])
+      .filter((account) => isActiveStatus(account.status));
+    if (!accounts.length) return;
     const currency: Record<string, string> = {};
     accounts.forEach((a) => { currency[a.id] = a.currency ?? 'CAD'; });
 
@@ -48,10 +66,23 @@ export async function syncCashInvestments(
     );
     if (!balances.length) return;
 
+    const existing = await supabase
+      .from('net_worth_entries')
+      .select('month, source')
+      .eq('household_id', householdId)
+      .eq('item_id', item.id);
+    const estimateMonths = new Set<string>();
+    if (!existing.error) {
+      for (const row of existing.data ?? []) {
+        if (row.source === 'estimate') estimateMonths.add(row.month);
+      }
+    }
+
     const { rate } = await fetchUsdCadRate();
     const today = new Date().toISOString().slice(0, 10);
     const rows: { user_id: string; household_id: string; item_id: string; month: string; value: number }[] = [];
     for (let m = CASH_INV_AUTO_FROM; m <= today; m = nextMonth(m)) {
+      if (estimateMonths.has(m)) continue;
       const end = nextMonth(m);
       const last: Record<string, number> = {};
       for (const b of balances) {
