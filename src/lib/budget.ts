@@ -2,11 +2,6 @@ import { formatYmd, shiftDate, toNumber } from './utils.ts';
 
 export const BUDGET_TIME_ZONE = 'America/Halifax';
 
-/** First day the Accountant is expected to fill the new budget tables. */
-export const AUTOMATIC_BUDGET_START = '2027-01-01';
-
-export const WAITING_FOR_ACCOUNTANT = "Waiting for the Accountant's first import";
-
 export type BudgetEntity = 'personal' | 'frameworks' | 'mmp';
 export type EntityFilter = 'all' | BudgetEntity;
 
@@ -20,14 +15,15 @@ export const ENTITY_FILTERS: { id: EntityFilter; label: string }[] = [
 export const CATEGORY_GROUPS = [
   'Money in',
   'Housing',
+  'Household',
   'Vehicles and transport',
   'Debt payments',
   'Kids and family',
   'Subscriptions',
   'Health and fitness',
   'Food',
+  'Allowances',
   'Savings and investing',
-  'Fun money',
   'Business & reimbursable',
   'Other',
 ] as const;
@@ -37,17 +33,20 @@ export type CategoryGroup = (typeof CATEGORY_GROUPS)[number];
 export const GROUP_COLORS: Record<CategoryGroup, string> = {
   'Money in': '#34d399',
   Housing: '#60a5fa',
+  Household: '#f59e0b',
   'Vehicles and transport': '#38bdf8',
   'Debt payments': '#f87171',
   'Kids and family': '#fbbf24',
   Subscriptions: '#a78bfa',
   'Health and fitness': '#2dd4bf',
   Food: '#fb923c',
+  Allowances: '#f472b6',
   'Savings and investing': '#4ade80',
-  'Fun money': '#f472b6',
   'Business & reimbursable': '#818cf8',
   Other: '#a1a1aa',
 };
+
+const EXTRA_GROUP_COLORS = ['#e879f9', '#fb7185', '#22d3ee', '#c084fc', '#facc15'];
 
 /** Daily balances are read only for these accounts. */
 export const SHORT_SAVINGS_LAST4 = '0870';
@@ -62,7 +61,6 @@ export const PERSONAL_CHEQUING_LAST4 = ['5422', '1185'] as const;
 export const BUSINESS_ACCOUNT_LAST4 = new Set(['1719', '1310', '2011', '3220']);
 
 export const SHORT_SAVINGS_KEY = 'cat:savings-short';
-export const FUN_MONEY_SOURCE = 'short_savings_0870';
 
 const SPEND_KINDS = new Set(['spending', 'bill', 'subscription', 'debt']);
 
@@ -197,15 +195,58 @@ export function showsPersonalChapters(filter: EntityFilter): boolean {
   return filter === 'personal' || filter === 'all';
 }
 
-export function categoryGroup(value: string | null | undefined): CategoryGroup {
-  if (!value) return 'Other';
-  const key = value.trim().toLowerCase();
-  return CATEGORY_GROUPS.find((group) => group.toLowerCase() === key) ?? 'Other';
+/** Known groups use their canonical name. Anything else keeps its own heading. */
+export function categoryGroup(value: string | null | undefined): string {
+  if (!value || !value.trim()) return 'Other';
+  const trimmed = value.trim();
+  const match = CATEGORY_GROUPS.find((group) => group.toLowerCase() === trimmed.toLowerCase());
+  return match ?? trimmed;
 }
 
-export function isShortSavings(category: { name: string; external_key?: string | null }): boolean {
+export function groupColor(group: string): string {
+  if ((CATEGORY_GROUPS as readonly string[]).includes(group)) return GROUP_COLORS[group as CategoryGroup];
+  let hash = 0;
+  for (let index = 0; index < group.length; index += 1) hash = (hash + group.charCodeAt(index)) % EXTRA_GROUP_COLORS.length;
+  return EXTRA_GROUP_COLORS[hash];
+}
+
+/** Known groups stay in CATEGORY_GROUPS order. Unknown groups follow Other, A to Z. */
+export function compareGroups(a: string, b: string): number {
+  const rank = (group: string) => {
+    const index = (CATEGORY_GROUPS as readonly string[]).indexOf(group);
+    return index === -1 ? CATEGORY_GROUPS.length : index;
+  };
+  const diff = rank(a) - rank(b);
+  return diff !== 0 ? diff : a.localeCompare(b);
+}
+
+function compactName(name: string): string {
+  return name.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
+}
+
+/** The real savings sweep into account 0870. */
+export function isShortSavingsSweep(category: { name: string; external_key?: string | null }): boolean {
   if ((category.external_key || '').trim() === SHORT_SAVINGS_KEY) return true;
-  return category.name.trim().toLowerCase() === 'short savings';
+  const name = compactName(category.name);
+  return name === 'short savings' || name === 'short savings 0870';
+}
+
+/** Spending chosen out of 0870, such as Gifts & holidays (from Short Savings). The sweep line itself is not spending. */
+export function isShortSavingsDecision(category: {
+  name: string;
+  external_key?: string | null;
+  kind?: string | null;
+}): boolean {
+  if (category.kind === 'transfer' || category.kind === 'income') return false;
+  if (isShortSavingsSweep(category)) return false;
+  return /short savings/i.test(category.name) || /gifts\s*&\s*holidays/i.test(category.name);
+}
+
+export function allowanceOwner(name: string): 'mike' | 'melissa' | null {
+  const normalized = compactName(name);
+  if (normalized === 'mikes allowance') return 'mike';
+  if (normalized === 'melissas allowance') return 'melissa';
+  return null;
 }
 
 export function isFrameworksDividend(name: string): boolean {
@@ -221,32 +262,13 @@ export function isIncomeCategory(category: { kind?: string | null; category_grou
   return category.kind === 'income' || categoryGroup(category.category_group) === 'Money in';
 }
 
-export function isFunMoneyLine(category: {
-  name: string;
-  kind?: string | null;
-  external_key?: string | null;
-  funded_from?: string | null;
-  category_group?: string | null;
-}): boolean {
-  if (isShortSavings(category)) return false;
-  if (category.kind === 'income' || category.kind === 'transfer') return false;
-  if ((category.funded_from || '').trim() === FUN_MONEY_SOURCE) return true;
-  return categoryGroup(category.category_group) === 'Fun money';
-}
-
-/** Spending, bills, subscriptions, debt, savings, and fun money. Never income, transfers, or the 0870 transfer line. */
+/** Spending, bills, subscriptions, debt, and savings, including Short Savings. Income and transfers stay out. Callers decide which inactive lines are in view. */
 export function countsAsMoneyOut(category: {
-  name: string;
   kind?: string | null;
-  status?: string | null;
-  external_key?: string | null;
-  funded_from?: string | null;
   category_group?: string | null;
 }): boolean {
-  if (!isActiveStatus(category.status)) return false;
   if (category.kind === 'transfer') return false;
   if (isIncomeCategory(category)) return false;
-  if (isShortSavings(category)) return false;
   return true;
 }
 
@@ -455,7 +477,38 @@ export type CuratedNetWorthEntry = {
   itemType: string | null;
   itemEntity: string | null;
   active: boolean;
+  itemId?: string;
+  itemName?: string | null;
 };
+
+export type LatestNetWorthItem = {
+  id: string;
+  name: string;
+  value: number;
+  isEstimate: boolean;
+};
+
+/** Items from the newest month that has active rows for this filter. Estimates stay marked. */
+export function latestNetWorthItems(
+  entries: CuratedNetWorthEntry[],
+  filter: EntityFilter,
+): { month: string; items: LatestNetWorthItem[] } | null {
+  const visible = entries.filter((entry) => entry.active && matchesEntity(entry.itemEntity, filter));
+  if (visible.length === 0) return null;
+  const month = visible.reduce((latest, entry) => {
+    const key = String(entry.month).slice(0, 7);
+    return key > latest ? key : latest;
+  }, '');
+  const byId = new Map<string, LatestNetWorthItem>();
+  visible.forEach((entry, index) => {
+    if (String(entry.month).slice(0, 7) !== month) return;
+    const id = entry.itemId || `row-${index}`;
+    const name = (entry.itemName || '').trim() || 'Unnamed';
+    byId.set(id, { id, name, value: money(entry.value), isEstimate: entry.isEstimate });
+  });
+  const items = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return { month, items };
+}
 
 /**
  * Monthly net worth from curated net_worth_entries only.
