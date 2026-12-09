@@ -8,7 +8,6 @@ import { useAuth } from './auth-provider';
 import {
   LayoutDashboard,
   Dumbbell,
-  DollarSign,
   PiggyBank,
   Settings,
   LogOut,
@@ -27,7 +26,6 @@ const navItems = [
   { href: '/brain', label: 'Brain', icon: Brain },
   { href: '/tasks', label: 'Tasks', icon: ListTodo },
   { href: '/fitness', label: 'Fitness', icon: Dumbbell },
-  { href: '/finances', label: 'Finances', icon: DollarSign },
   { href: '/budget', label: 'Budget', icon: PiggyBank },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];

@@ -1,7 +1,9 @@
 'use client';
 
 import { Suspense, useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { FINANCE_TABS, isFinanceTab, type FinanceTab } from './tabs';
 import { createClient } from '@/lib/supabase-browser';
 import { syncCashInvestments } from '@/lib/net-worth-sync';
 import { useAuth } from '@/components/auth-provider';
@@ -24,8 +26,7 @@ import { CashFlowTab } from './cash-flow-tab';
 import { ReimbursementsTab } from './reimbursements-tab';
 import { NetWorthTab } from './net-worth-tab';
 
-const TABS = ['Overview', 'Income', 'Budget', 'Cash Flow', 'Reimbursements', 'Net Worth', 'Reports'] as const;
-type Tab = (typeof TABS)[number];
+type Tab = FinanceTab;
 
 const TAB_ICONS: Record<Tab, React.ReactNode> = {
   Overview: <LayoutDashboard className="w-4 h-4" />,
@@ -41,7 +42,7 @@ function TabFromQuery({ onTab }: { onTab: (tab: Tab) => void }) {
   const params = useSearchParams();
   const tab = params.get('tab');
   useEffect(() => {
-    if (tab && (TABS as readonly string[]).includes(tab)) onTab(tab as Tab);
+    if (isFinanceTab(tab)) onTab(tab);
   }, [tab, onTab]);
   return null;
 }
@@ -84,11 +85,16 @@ export default function FinancesPage() {
       <Suspense fallback={null}>
         <TabFromQuery onTab={setActiveTab} />
       </Suspense>
-      <h1 className="text-2xl font-bold text-white mb-6">Finances</h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
+        <h1 className="text-2xl font-bold text-white">Finances</h1>
+        <Link href="/budget" className="inline-flex items-center text-sm font-medium text-blue-400 underline min-h-[44px]">
+          Back to Budget
+        </Link>
+      </div>
 
       {/* Tab bar */}
       <div className="flex gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1 mb-6 overflow-x-auto">
-        {TABS.map((tab) => (
+        {FINANCE_TABS.map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -119,7 +125,7 @@ export default function FinancesPage() {
         <CashFlowTab userId={user.id} householdId={householdId} canEdit={canEditFinances} />
       )}
       {activeTab === 'Reimbursements' && (
-        <ReimbursementsTab userId={user.id} householdId={householdId} canEdit={canEditFinances} />
+        <ReimbursementsTab householdId={householdId} />
       )}
       {activeTab === 'Net Worth' && (
         <NetWorthTab userId={user.id} householdId={householdId} canEdit={canEditFinances} />
