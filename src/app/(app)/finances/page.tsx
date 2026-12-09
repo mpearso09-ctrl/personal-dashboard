@@ -87,7 +87,7 @@ export default function FinancesPage() {
       </Suspense>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
         <h1 className="text-2xl font-bold text-white">Finances</h1>
-        <Link href="/budget" className="inline-flex items-center text-sm font-medium text-blue-400 underline min-h-[44px]">
+        <Link href="/finance/budget" className="inline-flex items-center text-sm font-medium text-blue-400 underline min-h-[44px]">
           Back to Budget
         </Link>
       </div>

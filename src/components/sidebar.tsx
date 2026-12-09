@@ -8,7 +8,7 @@ import { useAuth } from './auth-provider';
 import {
   LayoutDashboard,
   Dumbbell,
-  PiggyBank,
+  Wallet,
   Settings,
   LogOut,
   Sun,
@@ -21,12 +21,17 @@ import {
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 
+function isItemActive(pathname: string, href: string): boolean {
+  if (href === '/finance') return pathname === '/finance' || pathname.startsWith('/finance/');
+  return pathname.startsWith(href);
+}
+
 const navItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/brain', label: 'Brain', icon: Brain },
   { href: '/tasks', label: 'Tasks', icon: ListTodo },
   { href: '/fitness', label: 'Fitness', icon: Dumbbell },
-  { href: '/budget', label: 'Budget', icon: PiggyBank },
+  { href: '/finance', label: 'Finance', icon: Wallet },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -81,7 +86,7 @@ export function Sidebar() {
 
         <nav className="flex-1 px-3 space-y-1">
           {navItems.map((item) => {
-            const active = pathname.startsWith(item.href);
+            const active = isItemActive(pathname, item.href);
             return (
               <Link
                 key={item.href}
@@ -123,7 +128,7 @@ export function Sidebar() {
       <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-zinc-900/95 backdrop-blur border-t border-zinc-800">
         <div className="flex justify-between overflow-x-auto py-2 px-1" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
           {navItems.map((item) => {
-            const active = pathname.startsWith(item.href);
+            const active = isItemActive(pathname, item.href);
             return (
               <Link
                 key={item.href}
