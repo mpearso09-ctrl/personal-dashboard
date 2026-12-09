@@ -4,12 +4,17 @@ import {
   accountBalanceSeries,
   addMonths,
   advanceCadence,
+  allowanceOwner,
   buildPaceSeries,
+  categoryGroup,
   categorySpend,
+  compareGroups,
   daysInMonth,
   debtBalanceSeries,
   expectedPace,
   isActiveStatus,
+  isShortSavingsDecision,
+  isShortSavingsSweep,
   latestByAccount,
   latestNetWorthItems,
   matchesEntity,
@@ -135,14 +140,14 @@ test('chequing and sparklines stay on the personal allow-list', () => {
   const accounts = [
     { id: 'cheq', last4: '5422', entity: 'personal', status: 'active' },
     { id: 'joint', last4: '1185', entity: 'personal', status: 'active' },
-    { id: 'fun', last4: '0870', entity: 'personal', status: 'active' },
+    { id: 'short', last4: '0870', entity: 'personal', status: 'active' },
     { id: 'fw', last4: '1719', entity: 'personal', status: 'active' },
     { id: 'mmp', last4: '3220', entity: 'mmp', status: 'active' },
   ];
   const balances = [
     { accountId: 'cheq', date: '2026-12-01', balance: 200 },
     { accountId: 'joint', date: '2026-12-02', balance: 50 },
-    { accountId: 'fun', date: '2026-12-02', balance: 80 },
+    { accountId: 'short', date: '2026-12-02', balance: 80 },
     { accountId: 'fw', date: '2026-12-02', balance: 50000 },
     { accountId: 'mmp', date: '2026-12-02', balance: 9000 },
   ];
@@ -165,6 +170,28 @@ test('the latest net worth month lists each item and marks estimates', () => {
     ['Shares', 20, true],
     ['Unnamed', 5, false],
   ]);
+});
+
+test('known groups keep their names and unknown groups stay themselves', () => {
+  assert.equal(categoryGroup('household'), 'Household');
+  assert.equal(categoryGroup('Allowances'), 'Allowances');
+  assert.equal(categoryGroup('  Pets  '), 'Pets');
+  assert.equal(categoryGroup(null), 'Other');
+  assert.equal(categoryGroup('   '), 'Other');
+  assert.ok(compareGroups('Housing', 'Household') < 0);
+  assert.ok(compareGroups('Food', 'Allowances') < 0);
+  assert.ok(compareGroups('Allowances', 'Savings and investing') < 0);
+  assert.ok(compareGroups('Other', 'Hobbies') < 0);
+  assert.ok(compareGroups('Hobbies', 'Pets') < 0);
+  assert.equal(isShortSavingsSweep({ name: 'Short Savings 0870' }), true);
+  assert.equal(isShortSavingsSweep({ name: 'Short Savings', external_key: 'cat:savings-short' }), true);
+  assert.equal(isShortSavingsSweep({ name: 'Gifts & holidays (from Short Savings)' }), false);
+  assert.equal(isShortSavingsDecision({ name: 'Gifts & holidays (from Short Savings)' }), true);
+  assert.equal(isShortSavingsDecision({ name: 'Short Savings 0870' }), false);
+  assert.equal(isShortSavingsDecision({ name: 'Move from Short Savings', kind: 'transfer' }), false);
+  assert.equal(allowanceOwner("Mike's Allowance"), 'mike');
+  assert.equal(allowanceOwner('Melissa’s Allowance'), 'melissa');
+  assert.equal(allowanceOwner('Groceries'), null);
 });
 
 test('latest balance keeps the newest date for each account', () => {

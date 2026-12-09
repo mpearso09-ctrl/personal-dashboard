@@ -17,7 +17,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { GROUP_COLORS, type CategoryGroup } from '@/lib/budget';
+import { groupColor } from '@/lib/budget';
 import { ALLOWANCE_NOTE, SHORT_SAVINGS_NOTE, type BudgetStory } from '@/lib/budget-story';
 import type { ReimbursementDraft, ReimbursementEntity } from '@/lib/reimbursements';
 import { cn, formatCurrencyDecimal } from '@/lib/utils';
@@ -248,7 +248,7 @@ function UpcomingChapter({ story }: { story: BudgetStory }) {
 function GroupsChapter({ story }: { story: BudgetStory }) {
   const groups = story.groups;
   if (groups.empty) return <Chapter eyebrow="3 · Where it's going" title="Where it's going" headline={groups.headline} />;
-  const donut = groups.rows.filter((row) => row.spent > 0).map((row) => ({ name: row.group, value: row.spent, fill: GROUP_COLORS[row.group] }));
+  const donut = groups.rows.filter((row) => row.spent > 0).map((row) => ({ name: row.group, value: row.spent, fill: groupColor(row.group) }));
   const stacked = groups.stacked.map((row) => ({
     label: row.label,
     ...Object.fromEntries(groups.stackKeys.map((key) => [key, row.values[key] ?? 0])),
@@ -300,7 +300,7 @@ function GroupsChapter({ story }: { story: BudgetStory }) {
               <Tooltip {...tooltipStyle} formatter={moneyTip} />
               <Legend wrapperStyle={{ fontSize: 11, color: '#a1a1aa' }} />
               {groups.stackKeys.map((key) => (
-                <Bar key={key} dataKey={key} stackId="spend" fill={GROUP_COLORS[key as CategoryGroup]} isAnimationActive={false} />
+                <Bar key={key} dataKey={key} stackId="spend" fill={groupColor(key)} isAnimationActive={false} />
               ))}
             </BarChart>
           </ResponsiveContainer>
@@ -373,44 +373,87 @@ function MoneyInChapter({ story, editing }: { story: BudgetStory; editing: Reimb
   );
 }
 
-function FunChapter({ story }: { story: BudgetStory }) {
-  const fun = story.fun;
-  if (!fun) return null;
-  if (fun.empty) return <Chapter eyebrow="5 · Fun money" title="Fun money" headline={fun.headline} />;
+function meterWidth(spent: number, budget: number): number {
+  if (budget > 0) return Math.min(Math.max(spent, 0) / budget, 1) * 100;
+  return spent > 0 ? 100 : 0;
+}
+
+function PlanMeter({ label, spent, budget, hint }: { label: string; spent: number; budget: number; hint: string }) {
+  const width = meterWidth(spent, budget);
   return (
-    <Chapter eyebrow="5 · Fun money" title="Fun money" headline={fun.headline}>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Hero label="Transfer to 0870" value={formatCurrencyDecimal(fun.transfer)} hint="This month" />
-        <Hero label="Fun spending" value={formatCurrencyDecimal(fun.spent)} hint="Against those lines" />
-        <Hero label="Extra savings" value={formatCurrencyDecimal(fun.extra)} hint="Transfer minus fun spend" tone={fun.extra >= 0 ? 'good' : 'bad'} />
+    <li>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm font-medium text-white truncate">{label}</span>
+        <span className="text-sm text-zinc-200 shrink-0">{formatCurrencyDecimal(spent)} / {formatCurrencyDecimal(budget)}</span>
       </div>
-      <Note>{SHORT_SAVINGS_NOTE}</Note>
-      {fun.lines.length > 0 ? (
-        <div className="w-full min-w-0" style={{ height: Math.max(160, fun.lines.length * 40) }} aria-label="Fun money lines against budget">
-          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-            <BarChart data={fun.lines} layout="vertical" margin={{ top: 4, right: 8, left: 8, bottom: 0 }}>
-              <XAxis type="number" tick={{ fill: '#a1a1aa', fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(value) => compactMoney(Number(value))} />
-              <YAxis type="category" dataKey="name" width={100} tick={{ fill: '#e4e4e7', fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip {...tooltipStyle} formatter={moneyTip} />
-              <Legend wrapperStyle={{ fontSize: 12, color: '#a1a1aa' }} />
-              <Bar dataKey="spent" name="Spent" fill="#f472b6" radius={[0, 3, 3, 0]} isAnimationActive={false} />
-              <Bar dataKey="budget" name="Budget" fill="#3f3f46" radius={[0, 3, 3, 0]} isAnimationActive={false} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      ) : (
-        <p className="text-sm text-zinc-400">No fun-money lines this month.</p>
-      )}
-      {fun.trend.length > 1 ? (
+      <div
+        className="mt-1 h-2 rounded-full bg-zinc-700"
+        role="progressbar"
+        aria-valuenow={Math.max(spent, 0)}
+        aria-valuemin={0}
+        aria-valuemax={Math.max(budget, 0)}
+        aria-label={`${label}: ${hint}`}
+      >
+        <div className={cn('h-2 rounded-full', spent > budget ? 'bg-red-500' : 'bg-emerald-500')} style={{ width: `${width}%` }} />
+      </div>
+      <p className="mt-1 text-xs text-zinc-500">{hint}</p>
+    </li>
+  );
+}
+
+function SavingsChapter({ story }: { story: BudgetStory }) {
+  const savings = story.savings;
+  if (!savings) return null;
+  if (savings.empty) return <Chapter eyebrow="5 · Savings & allowances" title="Savings & allowances" headline={savings.headline} />;
+  return (
+    <Chapter eyebrow="5 · Savings & allowances" title="Savings & allowances" headline={savings.headline}>
+      <div>
+        <h3 className="text-sm font-semibold text-white">Swept to 0870</h3>
+        {savings.sweeps.length > 0 ? (
+          <ul className="mt-2 space-y-3">
+            {savings.sweeps.map((line) => (
+              <PlanMeter
+                key={line.id}
+                label={line.name}
+                spent={line.spent}
+                budget={line.budget}
+                hint={`${formatCurrencyDecimal(line.left)} left of the plan`}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-sm text-zinc-400">No Short Savings line this month.</p>
+        )}
+        <div className="mt-2"><Note>{SHORT_SAVINGS_NOTE}</Note></div>
+      </div>
+      <div>
+        <h3 className="text-sm font-semibold text-white">Spending from Short Savings</h3>
+        {savings.decisions.length > 0 ? (
+          <ul className="mt-2 space-y-3" aria-label="Spending from Short Savings against budget">
+            {savings.decisions.map((line) => (
+              <PlanMeter
+                key={line.id}
+                label={line.name}
+                spent={line.spent}
+                budget={line.budget}
+                hint={`${formatCurrencyDecimal(line.left)} left`}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-sm text-zinc-400">No spending from Short Savings this month.</p>
+        )}
+      </div>
+      {savings.trend.length > 1 ? (
         <div>
-          <h3 className="text-sm font-semibold text-white mb-2">Short Savings 0870{fun.shortBalance != null ? ` · ${formatCurrencyDecimal(fun.shortBalance)}` : ''}</h3>
-          <div className="h-48 w-full min-w-0" aria-label="Short Savings balance trend">
+          <h3 className="text-sm font-semibold text-white mb-2">Short Savings 0870{savings.shortBalance != null ? ` · ${formatCurrencyDecimal(savings.shortBalance)}` : ''}</h3>
+          <div className="h-48 w-full min-w-0" aria-label="Short Savings 0870 balance trend">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <LineChart data={fun.trend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <LineChart data={savings.trend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <XAxis dataKey="date" tick={{ fill: '#a1a1aa', fontSize: 10 }} axisLine={{ stroke: '#3f3f46' }} tickLine={false} tickFormatter={(value) => calendarLabel(String(value))} minTickGap={24} />
                 <YAxis tick={{ fill: '#a1a1aa', fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(value) => compactMoney(Number(value))} width={48} />
                 <Tooltip {...tooltipStyle} formatter={moneyTip} labelFormatter={(label) => calendarLabel(String(label))} />
-                <Line type="monotone" dataKey="balance" name="0870" stroke="#f472b6" strokeWidth={2} dot={false} isAnimationActive={false} />
+                <Line type="monotone" dataKey="balance" name="0870" stroke="#4ade80" strokeWidth={2} dot={false} isAnimationActive={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -422,19 +465,37 @@ function FunChapter({ story }: { story: BudgetStory }) {
         <div className="flex items-center justify-between gap-3 rounded-lg bg-zinc-800 px-3 py-2">
           <div>
             <div className="text-sm text-white">Mike · 6050</div>
-            <div className="text-xs text-zinc-500">{fun.mikeBalance == null ? 'No balance yet' : formatCurrencyDecimal(fun.mikeBalance)}</div>
+            <div className="text-xs text-zinc-500">{savings.mikeBalance == null ? 'No balance yet' : formatCurrencyDecimal(savings.mikeBalance)}</div>
           </div>
-          <Sparkline values={fun.mike} label="Mike allowance savings trend" />
+          <Sparkline values={savings.mike} label="Mike 6050 balance trend" />
         </div>
         <div className="flex items-center justify-between gap-3 rounded-lg bg-zinc-800 px-3 py-2">
           <div>
             <div className="text-sm text-white">Melissa · 5879</div>
-            <div className="text-xs text-zinc-500">{fun.melissaBalance == null ? 'No balance yet' : formatCurrencyDecimal(fun.melissaBalance)}</div>
+            <div className="text-xs text-zinc-500">{savings.melissaBalance == null ? 'No balance yet' : formatCurrencyDecimal(savings.melissaBalance)}</div>
           </div>
-          <Sparkline values={fun.melissa} label="Melissa allowance savings trend" />
+          <Sparkline values={savings.melissa} label="Melissa 5879 balance trend" />
         </div>
       </div>
-      <Note>{ALLOWANCE_NOTE}</Note>
+      <div>
+        <h3 className="text-sm font-semibold text-white">Allowances</h3>
+        {savings.allowances.length > 0 ? (
+          <ul className="mt-2 space-y-3" aria-label="Allowance spending against budget">
+            {savings.allowances.map((line) => (
+              <PlanMeter
+                key={line.id}
+                label={line.name}
+                spent={line.spent}
+                budget={line.budget}
+                hint={`${formatCurrencyDecimal(line.left)} left`}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-sm text-zinc-400">No allowance lines this month.</p>
+        )}
+        <div className="mt-2"><Note>{ALLOWANCE_NOTE}</Note></div>
+      </div>
     </Chapter>
   );
 }
@@ -621,7 +682,7 @@ export function BudgetStoryView({ story, reimbursementEditing = null }: { story:
       <UpcomingChapter story={story} />
       <GroupsChapter story={story} />
       <MoneyInChapter story={story} editing={reimbursementEditing} />
-      {story.showPersonalChapters ? <FunChapter story={story} /> : null}
+      {story.showPersonalChapters ? <SavingsChapter story={story} /> : null}
       <DebtChapter story={story} />
       {story.showPersonalChapters ? <NetWorthChapter story={story} /> : null}
       {story.showPersonalChapters ? <GoalsChapter story={story} /> : null}

@@ -8,13 +8,11 @@ import { useHousehold } from '@/components/household-provider';
 import { FINANCE_TABS, financeTabHref } from '@/app/(app)/finances/tabs';
 import { createClient } from '@/lib/supabase-browser';
 import {
-  AUTOMATIC_BUDGET_START,
   ENTITY_FILTERS,
   MELISSA_ALLOWANCE_LAST4,
   MIKE_ALLOWANCE_LAST4,
   PERSONAL_CHEQUING_LAST4,
   SHORT_SAVINGS_LAST4,
-  WAITING_FOR_ACCOUNTANT,
   formatMonthTitle,
   halifaxMonthStart,
   halifaxToday,
@@ -67,7 +65,6 @@ export default function BudgetPage() {
   const [payload, setPayload] = useState<Omit<BudgetStoryInput, 'month' | 'today' | 'entity' | 'showDividends' | 'viewerId'> | null>(null);
 
   const today = halifaxToday();
-  const beforeStart = today < AUTOMATIC_BUDGET_START;
   const requestId = useRef(0);
 
   const load = useCallback(async (generation: number, quiet = false): Promise<boolean> => {
@@ -80,7 +77,7 @@ export default function BudgetPage() {
     const historyStart = shiftMonth(month, -11);
     const [monthRes, catRes, billRes, debtRes, goalRes, accountRes, reimbRes, itemRes, txnPage, snapPage, netPage] = await Promise.all([
       supabase.from('budget_months').select('category_id, budget_amount, actual_amount, status').eq('household_id', householdId).eq('month', month),
-      supabase.from('budget_categories').select('id, name, kind, entity, status, external_key, category_group, funded_from, group_sort, monthly_amount').eq('household_id', householdId),
+      supabase.from('budget_categories').select('id, name, kind, entity, status, external_key, category_group, group_sort, monthly_amount').eq('household_id', householdId),
       supabase.from('recurring_bills').select('id, name, amount, cadence, next_due_date, ends_on, direction, autopay, entity, status').eq('household_id', householdId),
       supabase.from('debts').select('id, name, lender, balance, apr, min_payment, planned_payment, entity, status').eq('household_id', householdId).order('name'),
       supabase.from('goals').select('id, user_id, title, target_amount, current_amount, target_date, monthly_contribution, is_private, status').eq('household_id', householdId).order('title'),
@@ -324,21 +321,15 @@ export default function BudgetPage() {
         {story?.dividendFootnote ? <p className="text-xs text-zinc-500">{story.dividendFootnote}</p> : null}
       </div>
 
-      {beforeStart && (
-        <p className="text-sm text-zinc-400">The automatic budget starts on January 1, 2027. Until then these sections stay empty on a fresh import.</p>
-      )}
-
       {loading ? (
         <div className="flex items-center justify-center h-40">
           <Loader2 className="w-6 h-6 animate-spin text-zinc-400" />
         </div>
-      ) : error || !story ? (
+      ) : error ? (
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 text-center">
-          <p className="text-sm text-zinc-400">{WAITING_FOR_ACCOUNTANT}</p>
-          {beforeStart && <p className="text-xs text-zinc-500 mt-1">The automatic budget starts on January 1, 2027.</p>}
-          {error && <p className="text-xs text-zinc-500 mt-2">{error}</p>}
+          <p className="text-sm text-zinc-400">Budget data is not available yet.</p>
         </div>
-      ) : (
+      ) : story ? (
         <BudgetStoryView
           story={story}
           reimbursementEditing={canEditFinances ? {
@@ -350,7 +341,7 @@ export default function BudgetPage() {
             onArchive: archiveReimbursement,
           } : null}
         />
-      )}
+      ) : null}
 
       <section aria-labelledby="older-history-heading" className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5">
         <h2 id="older-history-heading" className="text-lg font-semibold text-white">Older history</h2>
