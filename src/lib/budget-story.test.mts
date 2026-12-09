@@ -39,6 +39,7 @@ function input(overrides: Partial<BudgetStoryInput> = {}): BudgetStoryInput {
     ],
     reimbursements: [
       { id: 'r1', date: '2026-12-04', amount: 60, reason: 'Team lunch', paid: false, status: 'active', entity: 'personal', reimbursed_by: 'protocase', linked_transaction_id: 'charge-1' },
+      { id: 'r-archived', date: '2026-12-04', amount: 999, reason: 'Old parking', paid: false, status: 'archived', entity: 'personal', reimbursed_by: 'protocase' },
     ],
     charges: [{ id: 'charge-1', merchant: 'Cafe', amount: 60, txn_date: '2026-12-03' }],
     debts: [
@@ -52,7 +53,7 @@ function input(overrides: Partial<BudgetStoryInput> = {}): BudgetStoryInput {
       { month: '2026-11-01', value: 5000, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: true },
       { month: '2026-11-01', value: 250, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: true },
       { month: '2026-11-01', value: 9000, isEstimate: false, itemType: 'asset', itemEntity: 'frameworks', active: true },
-      { month: '2026-12-01', value: 5100, isEstimate: true, itemType: 'asset', itemEntity: 'personal', active: true },
+      { month: '2026-12-01', value: 5100, isEstimate: true, itemType: 'asset', itemEntity: 'personal', active: true, itemId: 'shares', itemName: 'Protocase shares' },
     ],
     goals: [
       { id: 'g', user_id: 'mike', title: 'Emergency fund', target_amount: 1000, current_amount: 720, target_date: '2027-06-01', monthly_contribution: 100, is_private: true, status: 'active' },
@@ -123,6 +124,9 @@ test('personal net worth ignores business accounts and still includes every cura
   const personal = buildBudgetStory(input({ entity: 'personal' }));
   assert.equal(personal.netWorth?.series.find((point) => point.month === '2026-11')?.recorded, 5250);
   assert.equal(personal.netWorth?.series.find((point) => point.month === '2026-12')?.estimate, 5100);
+  assert.equal(personal.netWorth?.latestMonth, '2026-12');
+  assert.equal(personal.netWorth?.items[0]?.name, 'Protocase shares');
+  assert.equal(personal.netWorth?.items[0]?.isEstimate, true);
   assert.equal(personal.netWorth?.series.find((point) => point.month === '2026-12')?.recorded, null);
   assert.equal(personal.upcoming.opening, 1200);
   assert.equal(personal.fun?.shortBalance, 90);
@@ -149,6 +153,8 @@ test('money in lists profit share, reimbursements, and the original charge', () 
   const protocase = story.moneyIn.reimbursements.find((bucket) => bucket.key === 'protocase');
   assert.equal(protocase?.expected, 60);
   assert.equal(protocase?.received, 0);
+  assert.equal(protocase?.items.length, 1);
+  assert.equal(protocase?.items[0].linkedTransactionId, 'charge-1');
   assert.match(protocase?.items[0].charge || '', /Cafe/);
   assert.match(story.month.headline, /under pace/);
   assert.equal(story.upcoming.list.length, 2);

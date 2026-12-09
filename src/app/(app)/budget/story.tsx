@@ -19,7 +19,18 @@ import {
 } from 'recharts';
 import { GROUP_COLORS, type CategoryGroup } from '@/lib/budget';
 import { ALLOWANCE_NOTE, SHORT_SAVINGS_NOTE, type BudgetStory } from '@/lib/budget-story';
+import type { ReimbursementDraft, ReimbursementEntity } from '@/lib/reimbursements';
 import { cn, formatCurrencyDecimal } from '@/lib/utils';
+import { ReimbursementForm } from './reimbursement-form';
+
+export type ReimbursementEditing = {
+  defaultDate: string;
+  defaultEntity: ReimbursementEntity;
+  busy: boolean;
+  error: string | null;
+  onSave: (draft: ReimbursementDraft, id: string | null) => Promise<string | null>;
+  onArchive: (id: string) => Promise<string | null>;
+};
 
 const tooltipStyle = {
   contentStyle: { backgroundColor: '#18181b', border: '1px solid #3f3f46', borderRadius: '8px', color: '#fff' },
@@ -299,18 +310,12 @@ function GroupsChapter({ story }: { story: BudgetStory }) {
   );
 }
 
-function MoneyInChapter({ story }: { story: BudgetStory }) {
+function MoneyInChapter({ story, editing }: { story: BudgetStory; editing: ReimbursementEditing | null }) {
   const money = story.moneyIn;
-  if (money.empty) {
-    return (
-      <Chapter eyebrow="4 · Money in" title="Money in" headline={money.headline}>
-        <Link href="/finances?tab=Income" className="text-sm text-blue-400 underline">Open the Income tab</Link>
-      </Chapter>
-    );
-  }
+  const editorRows = money.reimbursements.flatMap((bucket) => bucket.items);
   return (
     <Chapter eyebrow="4 · Money in" title="Money in" headline={money.headline}>
-      <ul className="space-y-3">
+      {money.rows.length > 0 ? <ul className="space-y-3">
         {money.rows.map((row) => {
           const width = row.expected > 0 ? Math.min((row.received / row.expected) * 100, 100) : row.received > 0 ? 100 : 0;
           return (
@@ -326,7 +331,7 @@ function MoneyInChapter({ story }: { story: BudgetStory }) {
             </li>
           );
         })}
-      </ul>
+      </ul> : null}
       {money.reimbursements.length > 0 && (
         <div className="space-y-3">
           <h3 className="text-sm font-semibold text-white">Reimbursements</h3>
@@ -351,7 +356,19 @@ function MoneyInChapter({ story }: { story: BudgetStory }) {
           ))}
         </div>
       )}
-      <Link href="/finances?tab=Income" className="inline-block text-sm text-blue-400 underline">Open the Income tab</Link>
+      {editing ? (
+        <ReimbursementForm
+          key={`${editing.defaultDate}-${editing.defaultEntity}`}
+          rows={editorRows}
+          defaultDate={editing.defaultDate}
+          defaultEntity={editing.defaultEntity}
+          busy={editing.busy}
+          error={editing.error}
+          onSave={editing.onSave}
+          onArchive={editing.onArchive}
+        />
+      ) : null}
+      <Link href="/finances?tab=Income" className="inline-flex items-center text-sm text-blue-400 underline min-h-[44px]">Open the Income tab</Link>
     </Chapter>
   );
 }
@@ -495,6 +512,31 @@ function NetWorthChapter({ story }: { story: BudgetStory }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+      {net.items.length > 0 ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <caption className="sr-only">Latest month net worth items for {net.latestMonth}</caption>
+            <thead>
+              <tr className="text-left text-xs text-zinc-500">
+                <th scope="col" className="font-medium py-1 pr-3">Name</th>
+                <th scope="col" className="font-medium py-1 text-right">Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {net.items.map((item) => (
+                <tr key={item.id} className="border-t border-zinc-800">
+                  <th scope="row" className="py-2 pr-3 text-left font-normal text-white">
+                    {item.name}
+                    {item.isEstimate ? <span className="ml-2 text-xs font-medium text-amber-300">Estimate</span> : null}
+                  </th>
+                  <td className="py-2 text-right text-zinc-200 whitespace-nowrap">{formatCurrencyDecimal(item.value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <Note>To change a value, tell the Accountant.</Note>
       <Note>Taken from the curated net worth entries. Account balances are not added on top, and business accounts stay out of the personal total.</Note>
     </Chapter>
   );
@@ -572,13 +614,13 @@ function DetailsChapter({ story }: { story: BudgetStory }) {
   );
 }
 
-export function BudgetStoryView({ story }: { story: BudgetStory }) {
+export function BudgetStoryView({ story, reimbursementEditing = null }: { story: BudgetStory; reimbursementEditing?: ReimbursementEditing | null }) {
   return (
     <div className="space-y-4">
       <MonthChapter story={story} />
       <UpcomingChapter story={story} />
       <GroupsChapter story={story} />
-      <MoneyInChapter story={story} />
+      <MoneyInChapter story={story} editing={reimbursementEditing} />
       {story.showPersonalChapters ? <FunChapter story={story} /> : null}
       <DebtChapter story={story} />
       {story.showPersonalChapters ? <NetWorthChapter story={story} /> : null}

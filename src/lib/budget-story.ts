@@ -1,3 +1,9 @@
+import {
+  reimbursementEntity,
+  reimbursementPaidSource,
+  reimbursementPayer,
+  type ReimbursementEditorRow,
+} from './reimbursements.ts';
 import { formatCurrency, formatCurrencyDecimal } from './utils.ts';
 import {
   CATEGORY_GROUPS,
@@ -25,6 +31,7 @@ import {
   matchesEntity,
   money,
   monthEnd,
+  latestNetWorthItems,
   netWorthSeries,
   paceDay,
   payoffMonth,
@@ -103,8 +110,10 @@ export type StoryReimbursement = {
   date: string;
   amount: unknown;
   reason: string;
+  notes?: string | null;
   paid?: boolean | null;
   paid_at?: string | null;
+  paid_source?: string | null;
   status?: string | null;
   entity?: string | null;
   reimbursed_by?: string | null;
@@ -192,7 +201,7 @@ export type ReimbursementBucket = {
   label: string;
   expected: number;
   received: number;
-  items: { id: string; reason: string; amount: number; paid: boolean; charge: string | null }[];
+  items: ReimbursementEditorRow[];
 };
 
 export type DetailLine = {
@@ -275,6 +284,8 @@ export type BudgetStory = {
     headline: string;
     empty: boolean;
     series: { month: string; recorded: number | null; estimate: number | null }[];
+    latestMonth: string | null;
+    items: { id: string; name: string; value: number; isEstimate: boolean }[];
   } | null;
   goals: {
     headline: string;
@@ -537,9 +548,17 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
     if (paid) bucket.received += amount;
     bucket.items.push({
       id: row.id,
+      date: row.date,
       reason: row.reason,
+      notes: row.notes ?? '',
       amount,
       paid,
+      markedPaid: row.paid === true || !!row.paid_at,
+      paidAt: row.paid_at ?? null,
+      paidSource: reimbursementPaidSource(row.paid_source),
+      entity: reimbursementEntity(row.entity),
+      reimbursedBy: key === 'unassigned' ? '' : reimbursementPayer(key),
+      linkedTransactionId: row.linked_transaction_id ?? null,
       charge: chargeText(row.linked_transaction_id ? charges.get(row.linked_transaction_id) : undefined),
     });
   }
@@ -595,6 +614,7 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
   const spotlight = [...openDebts].sort((a, b) => money(b.apr) - money(a.apr))[0];
 
   const netSeries = personal ? netWorthSeries(input.netEntries, input.entity) : [];
+  const latestNet = personal ? latestNetWorthItems(input.netEntries, input.entity) : null;
   const recorded = netSeries.filter((point) => point.recorded != null);
   const estimates = netSeries.filter((point) => point.estimate != null);
   let netHeadline = 'No net worth has been recorded yet.';
@@ -750,6 +770,8 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
           headline: netHeadline,
           empty: netSeries.every((point) => point.recorded == null && point.estimate == null),
           series: netSeries,
+          latestMonth: latestNet?.month ?? null,
+          items: latestNet?.items ?? [],
         }
       : null,
     goals: personal

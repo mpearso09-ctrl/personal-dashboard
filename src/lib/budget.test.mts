@@ -11,6 +11,7 @@ import {
   expectedPace,
   isActiveStatus,
   latestByAccount,
+  latestNetWorthItems,
   matchesEntity,
   monthEnd,
   netWorthSeries,
@@ -149,6 +150,21 @@ test('chequing and sparklines stay on the personal allow-list', () => {
   assert.equal(summedLatestBalance(accounts, balances, ['5422', '1185'], 'frameworks'), 0);
   assert.deepEqual(accountBalanceSeries(accounts, balances, ['0870'], 'all'), [{ date: '2026-12-02', balance: 80 }]);
   assert.equal(accountBalanceSeries(accounts, balances, ['1719', '3220'], 'all').length, 0);
+});
+
+test('the latest net worth month lists each item and marks estimates', () => {
+  const latest = latestNetWorthItems([
+    { month: '2026-11-01', value: 10, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: true, itemId: 'cash', itemName: 'Cash' },
+    { month: '2026-12-01', value: 20, isEstimate: true, itemType: 'asset', itemEntity: 'personal', active: true, itemId: 'shares', itemName: 'Shares' },
+    { month: '2026-12-01', value: 5, isEstimate: false, itemType: 'liability', itemEntity: 'personal', active: true, itemId: 'loan', itemName: '' },
+    { month: '2026-12-01', value: 99, isEstimate: false, itemType: 'asset', itemEntity: 'personal', active: false, itemId: 'old', itemName: 'Archived' },
+    { month: '2026-12-01', value: 1000, isEstimate: false, itemType: 'asset', itemEntity: 'frameworks', active: true, itemId: 'biz', itemName: 'Business' },
+  ], 'personal');
+  assert.equal(latest?.month, '2026-12');
+  assert.deepEqual(latest?.items.map((item) => [item.name, item.value, item.isEstimate]), [
+    ['Shares', 20, true],
+    ['Unnamed', 5, false],
+  ]);
 });
 
 test('latest balance keeps the newest date for each account', () => {

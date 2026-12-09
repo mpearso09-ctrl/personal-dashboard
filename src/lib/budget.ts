@@ -455,7 +455,38 @@ export type CuratedNetWorthEntry = {
   itemType: string | null;
   itemEntity: string | null;
   active: boolean;
+  itemId?: string;
+  itemName?: string | null;
 };
+
+export type LatestNetWorthItem = {
+  id: string;
+  name: string;
+  value: number;
+  isEstimate: boolean;
+};
+
+/** Items from the newest month that has active rows for this filter. Estimates stay marked. */
+export function latestNetWorthItems(
+  entries: CuratedNetWorthEntry[],
+  filter: EntityFilter,
+): { month: string; items: LatestNetWorthItem[] } | null {
+  const visible = entries.filter((entry) => entry.active && matchesEntity(entry.itemEntity, filter));
+  if (visible.length === 0) return null;
+  const month = visible.reduce((latest, entry) => {
+    const key = String(entry.month).slice(0, 7);
+    return key > latest ? key : latest;
+  }, '');
+  const byId = new Map<string, LatestNetWorthItem>();
+  visible.forEach((entry, index) => {
+    if (String(entry.month).slice(0, 7) !== month) return;
+    const id = entry.itemId || `row-${index}`;
+    const name = (entry.itemName || '').trim() || 'Unnamed';
+    byId.set(id, { id, name, value: money(entry.value), isEstimate: entry.isEstimate });
+  });
+  const items = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return { month, items };
+}
 
 /**
  * Monthly net worth from curated net_worth_entries only.
