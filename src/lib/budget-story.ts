@@ -6,16 +6,17 @@ import {
 } from './reimbursements.ts';
 import { formatCurrency, formatCurrencyDecimal } from './utils.ts';
 import {
-  CATEGORY_GROUPS,
   PERSONAL_CHEQUING_LAST4,
   MELISSA_ALLOWANCE_LAST4,
   MIKE_ALLOWANCE_LAST4,
   SHORT_SAVINGS_LAST4,
   accountBalanceSeries,
+  allowanceOwner,
   buildCashDays,
   buildPaceSeries,
   categoryGroup,
   categorySpend,
+  compareGroups,
   countsAsMoneyOut,
   daysInMonth,
   debtBalanceSeries,
@@ -24,9 +25,9 @@ import {
   expectedPace,
   isActiveStatus,
   isCurrentMonth,
-  isFunMoneyLine,
   isIncomeCategory,
-  isShortSavings,
+  isShortSavingsDecision,
+  isShortSavingsSweep,
   lineBudget,
   matchesEntity,
   money,
@@ -42,17 +43,16 @@ import {
   showsPersonalChapters,
   summedLatestBalance,
   type BillOccurrence,
-  type CategoryGroup,
   type CuratedNetWorthEntry,
   type EntityFilter,
   type PacePoint,
 } from './budget.ts';
 
 export const ALLOWANCE_NOTE =
-  "Purchases on Mike's Allowance or Melissa's Allowance stay in Savings and investing. Moving money back from 6050 or 5879 is a transfer and is not counted again.";
+  "Mike's Allowance and Melissa's Allowance each have their own budget. A purchase is categorised to that allowance. Moving money from 6050 or 5879 back to chequing is a transfer and is not counted.";
 
 export const SHORT_SAVINGS_NOTE =
-  'The Short Savings line is the transfer into 0870. It matches the Fun money lines, so it is left out of Budgeted out and out of Savings and investing.';
+  'Short Savings 0870 is real savings and counts in Budgeted out with Savings and investing. Spending from it is a separate line, such as Gifts & holidays (from Short Savings).';
 
 export const CHEQUING_NOTE =
   'The balance line starts from personal chequing (accounts ending 5422 and 1185). Business accounts are not included.';
@@ -68,7 +68,6 @@ export type StoryCategory = {
   status: string | null;
   external_key?: string | null;
   category_group?: string | null;
-  funded_from?: string | null;
   group_sort?: number | null;
   monthly_amount?: unknown;
 };
@@ -213,6 +212,16 @@ export type DetailLine = {
   kind: string;
 };
 
+export type SavingsLine = {
+  id: string;
+  name: string;
+  budget: number;
+  spent: number;
+  left: number;
+};
+
+export type AllowanceLine = SavingsLine & { owner: 'mike' | 'melissa' };
+
 export type BudgetStory = {
   showPersonalChapters: boolean;
   dividendFootnote: string | null;
@@ -239,11 +248,11 @@ export type BudgetStory = {
   groups: {
     headline: string;
     empty: boolean;
-    rows: { group: CategoryGroup; budget: number; spent: number }[];
+    rows: { group: string; budget: number; spent: number }[];
     donutEmpty: string | null;
     historyEmpty: string | null;
     stacked: { month: string; label: string; values: Record<string, number> }[];
-    stackKeys: CategoryGroup[];
+    stackKeys: string[];
   };
   moneyIn: {
     headline: string;
@@ -251,13 +260,16 @@ export type BudgetStory = {
     rows: MoneyRow[];
     reimbursements: ReimbursementBucket[];
   };
-  fun: {
+  savings: {
     headline: string;
     empty: boolean;
-    transfer: number;
-    spent: number;
-    extra: number;
-    lines: { id: string; name: string; budget: number; spent: number }[];
+    sweptBudget: number;
+    sweptActual: number;
+    mikeLeft: number;
+    melissaLeft: number;
+    sweeps: SavingsLine[];
+    decisions: SavingsLine[];
+    allowances: AllowanceLine[];
     trend: { date: string; balance: number }[];
     shortBalance: number | null;
     mike: number[];
@@ -303,7 +315,7 @@ export type BudgetStory = {
   } | null;
   details: {
     empty: boolean;
-    groups: { group: CategoryGroup; budget: number; actual: number; remaining: number; lines: DetailLine[] }[];
+    groups: { group: string; budget: number; actual: number; remaining: number; lines: DetailLine[] }[];
   };
 };
 
@@ -379,10 +391,17 @@ function shortMonth(monthStart: string): string {
   );
 }
 
-function displayGroup(category: StoryCategory): CategoryGroup {
+function displayGroup(category: StoryCategory): string {
   if (isIncomeCategory(category)) return 'Money in';
-  if (isFunMoneyLine(category)) return 'Fun money';
   return categoryGroup(category.category_group);
+}
+
+function byGroupSort(a: StoryCategory, b: StoryCategory): number {
+  return sortRank(a.group_sort) - sortRank(b.group_sort) || a.name.localeCompare(b.name);
+}
+
+function savingsHeadline(sweptActual: number, sweptBudget: number, mikeLeft: number, melissaLeft: number): string {
+  return `Saved ${formatCurrency(sweptActual)} of ${formatCurrency(sweptBudget)} to Short Savings; Mike has ${formatCurrency(mikeLeft)} left, Melissa ${formatCurrency(melissaLeft)}.`;
 }
 
 export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
@@ -394,17 +413,26 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
     if (isActiveStatus(row.status)) monthByCategory.set(row.category_id, row);
   }
 
-  const visible = (category: StoryCategory) =>
-    isActiveStatus(category.status) &&
-    matchesEntity(category.entity, input.entity) &&
-    !dividendHidden(category.name, input.entity, input.showDividends);
-
-  const categories = input.categories.filter(visible);
   const categoryById = new Map(input.categories.map((category) => [category.id, category]));
-
   const inMonth = (txn: StoryTxn) => txn.txn_date >= input.month && txn.txn_date <= end;
   const txnVisible = (txn: StoryTxn) => isActiveStatus(txn.status) && matchesEntity(txn.entity, input.entity);
   const monthTxns = input.transactions.filter((txn) => inMonth(txn) && txnVisible(txn));
+  const pastMonth = input.month.slice(0, 7) < input.today.slice(0, 7);
+  const txnCategoryIds = new Set(monthTxns.map((txn) => txn.category_id).filter((id): id is string => !!id));
+
+  const inThisView = (category: StoryCategory) =>
+    matchesEntity(category.entity, input.entity) &&
+    !dividendHidden(category.name, input.entity, input.showDividends);
+
+  /** Archived and cancelled lines stay out of the current and future months. A past month keeps a line that has a budget row or a transaction. */
+  const visible = (category: StoryCategory) => {
+    if (!inThisView(category)) return false;
+    if (isActiveStatus(category.status)) return true;
+    if (!pastMonth) return false;
+    return monthByCategory.has(category.id) || txnCategoryIds.has(category.id);
+  };
+
+  const categories = input.categories.filter(visible);
 
   const txnsFor = (categoryId: string, rows: StoryTxn[]) => rows.filter((txn) => txn.category_id === categoryId);
 
@@ -480,17 +508,20 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
     upcomingHeadline = `${parts.join(' and ')} in the next 14 days, net ${formatCurrency(net)}.`;
   }
 
-  const groupBudget = new Map<CategoryGroup, number>();
-  const groupSpent = new Map<CategoryGroup, number>();
+  const groupBudget = new Map<string, number>();
+  const groupSpent = new Map<string, number>();
   for (const category of moneyOut) {
     const group = displayGroup(category);
     const figure = figures.get(category.id);
     groupBudget.set(group, (groupBudget.get(group) ?? 0) + (figure?.budget ?? 0));
     groupSpent.set(group, (groupSpent.get(group) ?? 0) + (figure?.actual ?? 0));
   }
-  const groupRows = CATEGORY_GROUPS.filter((group) => group !== 'Money in')
+  const groupNames = new Set<string>([...groupBudget.keys(), ...groupSpent.keys()]);
+  const groupRows = [...groupNames]
+    .filter((group) => group !== 'Money in')
     .map((group) => ({ group, budget: groupBudget.get(group) ?? 0, spent: groupSpent.get(group) ?? 0 }))
-    .filter((row) => row.budget !== 0 || row.spent !== 0);
+    .filter((row) => row.budget !== 0 || row.spent !== 0)
+    .sort((a, b) => compareGroups(a.group, b.group));
   const top = [...groupRows].sort((a, b) => b.spent - a.spent)[0];
   let groupsHeadline = 'No spending plan or actuals for this month.';
   if (groupRows.length > 0 && top && top.spent > 0) groupsHeadline = `${top.group} is the largest share of spending at ${formatCurrency(top.spent)}.`;
@@ -508,15 +539,21 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
   for (const txn of input.transactions) {
     if (txn.is_transfer || !txnVisible(txn) || !txn.category_id) continue;
     const category = categoryById.get(txn.category_id);
-    if (!category || !visible(category) || !countsAsMoneyOut(category)) continue;
-    const bucket = stackedByMonth.get(txn.txn_date.slice(0, 7));
+    if (!category || !inThisView(category) || !countsAsMoneyOut(category)) continue;
+    const txnMonth = txn.txn_date.slice(0, 7);
+    if (!isActiveStatus(category.status) && txnMonth >= input.today.slice(0, 7)) continue;
+    const bucket = stackedByMonth.get(txnMonth);
     if (!bucket) continue;
     const group = displayGroup(category);
     bucket.values[group] = (bucket.values[group] ?? 0) + money(txn.amount);
   }
-  const stackKeys = CATEGORY_GROUPS.filter(
-    (group) => group !== 'Money in' && stacked.some((row) => (row.values[group] ?? 0) !== 0),
-  );
+  const stackNames = new Set<string>();
+  for (const row of stacked) {
+    for (const [group, value] of Object.entries(row.values)) {
+      if (value !== 0 && group !== 'Money in') stackNames.add(group);
+    }
+  }
+  const stackKeys = [...stackNames].sort(compareGroups);
   const historyEmpty = stackKeys.length === 0 ? 'No transaction history for the last 12 months yet.' : null;
   const donutEmpty = groupRows.every((row) => row.spent === 0) ? 'No spending to split yet.' : null;
 
@@ -573,25 +610,39 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
     incomeHeadline = `Reimbursements this month are ${formatCurrency(expectedReimb)}, with ${formatCurrency(receivedReimb)} paid.`;
   }
 
-  const funLines = categories
-    .filter((category) => isFunMoneyLine(category))
-    .sort((a, b) => sortRank(a.group_sort) - sortRank(b.group_sort) || a.name.localeCompare(b.name));
-  const transferLines = categories.filter((category) => isShortSavings(category));
-  const transfer = transferLines.length
-    ? transferLines.reduce((sum, category) => sum + (figures.get(category.id)?.budget ?? 0), 0)
-    : funLines.reduce((sum, category) => sum + (figures.get(category.id)?.budget ?? 0), 0);
-  const funSpent = funLines.reduce((sum, category) => sum + (figures.get(category.id)?.actual ?? 0), 0);
+  const toSavingsLine = (category: StoryCategory): SavingsLine => {
+    const figure = figures.get(category.id) ?? { budget: 0, actual: 0 };
+    return {
+      id: category.id,
+      name: category.name,
+      budget: figure.budget,
+      spent: figure.actual,
+      left: figure.budget - figure.actual,
+    };
+  };
+  const sweepLines = categories.filter((category) => isShortSavingsSweep(category)).sort(byGroupSort);
+  const decisionLines = categories.filter((category) => isShortSavingsDecision(category)).sort(byGroupSort);
+  const allowanceCategories = categories
+    .filter((category) => category.kind !== 'transfer' && category.kind !== 'income' && allowanceOwner(category.name))
+    .sort((a, b) => {
+      const order = { mike: 0, melissa: 1 };
+      const diff = order[allowanceOwner(a.name) ?? 'mike'] - order[allowanceOwner(b.name) ?? 'melissa'];
+      return diff !== 0 ? diff : byGroupSort(a, b);
+    });
+  const sweeps = sweepLines.map(toSavingsLine);
+  const decisions = decisionLines.map(toSavingsLine);
+  const allowanceRows: AllowanceLine[] = allowanceCategories.map((category) => ({
+    ...toSavingsLine(category),
+    owner: allowanceOwner(category.name) ?? 'mike',
+  }));
+  const sweptBudget = sweeps.reduce((sum, line) => sum + line.budget, 0);
+  const sweptActual = sweeps.reduce((sum, line) => sum + line.spent, 0);
+  const mikeLeft = allowanceRows.filter((line) => line.owner === 'mike').reduce((sum, line) => sum + line.left, 0);
+  const melissaLeft = allowanceRows.filter((line) => line.owner === 'melissa').reduce((sum, line) => sum + line.left, 0);
   const trend = accountBalanceSeries(input.accounts, balanceRows, [SHORT_SAVINGS_LAST4], input.entity);
   const mikeSeries = accountBalanceSeries(input.accounts, balanceRows, [MIKE_ALLOWANCE_LAST4], input.entity);
   const melissaSeries = accountBalanceSeries(input.accounts, balanceRows, [MELISSA_ALLOWANCE_LAST4], input.entity);
-  const extra = transfer - funSpent;
-  let funHeadline = 'No fun-money transfer is set for this month.';
-  if (transfer !== 0 || funSpent !== 0) {
-    funHeadline = extra >= 0
-      ? `Extra savings of ${formatCurrency(extra)} after fun spending.`
-      : `Fun spending is ${formatCurrency(-extra)} over the transfer to 0870.`;
-  }
-  const funEmpty = transferLines.length === 0 && funLines.length === 0 && trend.length === 0 && mikeSeries.length === 0 && melissaSeries.length === 0;
+  const savingsEmpty = sweeps.length === 0 && decisions.length === 0 && allowanceRows.length === 0 && trend.length === 0 && mikeSeries.length === 0 && melissaSeries.length === 0;
 
   const debts = input.debts
     .filter((debt) => isActiveStatus(debt.status) && matchesEntity(debt.entity, input.entity))
@@ -656,10 +707,17 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
     ? `${closest.title} is ${Math.round(closest.pct)}% of the way there.`
     : 'No active goals yet.';
 
-  const detailGroups = CATEGORY_GROUPS.map((group) => {
-    const lines = categories
-      .filter((category) => category.kind !== 'transfer' && !isShortSavings(category) && displayGroup(category) === group)
-      .sort((a, b) => sortRank(a.group_sort) - sortRank(b.group_sort) || a.name.localeCompare(b.name))
+  const detailBuckets = new Map<string, StoryCategory[]>();
+  for (const category of categories) {
+    if (category.kind === 'transfer') continue;
+    const group = displayGroup(category);
+    const list = detailBuckets.get(group) ?? [];
+    list.push(category);
+    detailBuckets.set(group, list);
+  }
+  const detailGroups = [...detailBuckets.keys()].sort(compareGroups).map((group) => {
+    const lines = (detailBuckets.get(group) ?? [])
+      .sort(byGroupSort)
       .map((category) => {
         const figure = figures.get(category.id) ?? { budget: 0, actual: 0 };
         return {
@@ -737,19 +795,17 @@ export function buildBudgetStory(input: BudgetStoryInput): BudgetStory {
       rows: moneyRows,
       reimbursements,
     },
-    fun: personal
+    savings: personal
       ? {
-          headline: funHeadline,
-          empty: funEmpty,
-          transfer,
-          spent: funSpent,
-          extra,
-          lines: funLines.map((category) => ({
-            id: category.id,
-            name: category.name,
-            budget: figures.get(category.id)?.budget ?? 0,
-            spent: figures.get(category.id)?.actual ?? 0,
-          })),
+          headline: savingsHeadline(sweptActual, sweptBudget, mikeLeft, melissaLeft),
+          empty: savingsEmpty,
+          sweptBudget,
+          sweptActual,
+          mikeLeft,
+          melissaLeft,
+          sweeps,
+          decisions,
+          allowances: allowanceRows,
           trend,
           shortBalance: trend.length ? trend[trend.length - 1].balance : null,
           mike: mikeSeries.map((point) => point.balance),
