@@ -24,6 +24,7 @@ import {
 import { buildBudgetStory, type BudgetStoryInput, type StoryAccount, type StoryBalance, type StoryBill, type StoryCategory, type StoryCharge, type StoryDebt, type StoryGoal, type StoryMonthRow, type StoryReimbursement, type StorySnapshot, type StoryTxn } from '@/lib/budget-story';
 import type { CuratedNetWorthEntry } from '@/lib/budget';
 import { cn } from '@/lib/utils';
+import { AccountBalances } from './account-balances';
 import { BudgetStoryView } from './story';
 
 const BALANCE_LAST4 = [SHORT_SAVINGS_LAST4, MIKE_ALLOWANCE_LAST4, MELISSA_ALLOWANCE_LAST4, ...PERSONAL_CHEQUING_LAST4];
@@ -205,6 +206,7 @@ export default function BudgetPage() {
 
   return (
     <div className="space-y-4">
+      <AccountBalances />
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h1 className="text-2xl font-bold text-white">Budget</h1>
         <div className="flex items-center gap-2">
