@@ -353,7 +353,7 @@ export function HistoryBanner() {
   return (
     <p className="rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 py-2 text-sm text-zinc-300">
       History, read-only. New budget is automatic on the{' '}
-      <Link href="/budget" className="text-blue-400 underline">
+      <Link href="/finance/budget" className="text-blue-400 underline">
         Budget page
       </Link>
       .

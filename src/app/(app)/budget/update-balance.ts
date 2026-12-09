@@ -64,7 +64,7 @@ export async function updateManualBalance(accountId: string, rawBalance: string)
       return { ok: false, error: denied ? 'You can view balances, but you cannot update them.' : 'Could not save that balance.' };
     }
 
-    revalidatePath('/budget');
+    revalidatePath('/finance', 'layout');
     return { ok: true, balance: parsed.value, date };
   } catch {
     return { ok: false, error: 'Could not save that balance.' };
