@@ -8,13 +8,15 @@ import { SavedMeals } from './saved-meals';
 import { useAuth } from '@/components/auth-provider';
 import { audioFileName, preferredRecorderMime, recorderTimesliceMs } from '@/lib/meal-audio';
 import {
+  activeNutritionItemsQuery,
   dayTotals,
   formatMacro,
   macroByKey,
   macroStatus,
-  normalizeItem,
   normalizeSettings,
+  nutritionItemsFromRows,
   nutritionQueryMessage,
+  softRemovePatch,
   syncFitnessNutritionFromFood,
   type NutritionItem,
   type NutritionMacroKey,
@@ -60,7 +62,7 @@ export function FoodLog() {
   const load = useCallback(async () => {
     if (!user) return;
     const [itemRes, settingRes, messageRes] = await Promise.all([
-      supabase.from('nutrition_items').select('*').eq('user_id', user.id).eq('date', date).order('created_at'),
+      activeNutritionItemsQuery(supabase, user.id, date),
       supabase.from('nutrition_settings').select('tracked, targets').eq('user_id', user.id).maybeSingle(),
       supabase.from('nutrition_messages').select('id, role, content, status').eq('user_id', user.id).eq('date', date).order('created_at'),
     ]);
@@ -70,7 +72,7 @@ export function FoodLog() {
       return;
     }
     setError('');
-    setItems(((itemRes.data ?? []) as Record<string, unknown>[]).map(normalizeItem));
+    setItems(nutritionItemsFromRows((itemRes.data ?? []) as Record<string, unknown>[]));
     setSettings(normalizeSettings(settingRes.data));
     setMessages(((messageRes.data ?? []) as { id: string; role: 'user' | 'assistant'; content: string; status?: string }[]).map((row) => ({
       id: row.id,
@@ -298,7 +300,12 @@ export function FoodLog() {
 
   async function removeItem(id: string, name: string) {
     if (!user || !confirm(`Remove ${name}?`)) return;
-    const { error: deleteError } = await supabase.from('nutrition_items').delete().eq('id', id).eq('user_id', user.id);
+    const { error: deleteError } = await supabase
+      .from('nutrition_items')
+      .update(softRemovePatch('Removed from the food log.'))
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .is('removed_at', null);
     if (deleteError) {
       setError(deleteError.message);
       return;
@@ -324,7 +331,7 @@ export function FoodLog() {
       sugar_g: item.sugar_g,
       sodium_mg: item.sodium_mg,
       updated_at: new Date().toISOString(),
-    }).eq('id', item.id).eq('user_id', user.id);
+    }).eq('id', item.id).eq('user_id', user.id).is('removed_at', null);
     if (updateError) {
       setError(updateError.message);
       return;

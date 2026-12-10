@@ -72,6 +72,34 @@ export function normalizeSettings(row: { tracked?: unknown; targets?: unknown } 
   };
 }
 
+/** Active food rows. Soft-removed entries stay in the table and are left out of every total. */
+export function activeNutritionItemsQuery(
+  supabase: SupabaseClient,
+  userId: string,
+  date: string,
+) {
+  return supabase
+    .from('nutrition_items')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('date', date)
+    .is('removed_at', null)
+    .order('created_at', { ascending: true });
+}
+
+export function nutritionItemsFromRows(rows: Record<string, unknown>[]): NutritionItem[] {
+  return rows.filter((row) => row.removed_at == null).map(normalizeItem);
+}
+
+export function softRemovePatch(reason: string, at = new Date().toISOString()) {
+  const trimmed = reason.trim().replace(/\s+/g, ' ').slice(0, 240);
+  return {
+    removed_at: at,
+    removed_reason: trimmed || null,
+    updated_at: at,
+  };
+}
+
 export function normalizeItem(row: Record<string, unknown>): NutritionItem {
   return {
     id: String(row.id),
@@ -172,9 +200,18 @@ export function fitnessTotalsFromItems(items: NutritionItem[]): FitnessNutrition
   };
 }
 
+const CLEARED_FOOD_TOTALS: FitnessNutritionTotals = {
+  calories_consumed: 0,
+  protein_g: 0,
+  carbs_g: 0,
+  fat_g: 0,
+  fiber_g: 0,
+};
+
 /**
  * Writes the food-log totals onto fitness_daily. Days with no food items are left alone,
  * including days that were typed in by hand before the food log existed.
+ * Removed rows still mark the day as food-log owned, and they do not add to the total.
  */
 export async function syncFitnessNutritionFromFood(
   supabase: SupabaseClient,
@@ -187,8 +224,9 @@ export async function syncFitnessNutritionFromFood(
     .eq('user_id', userId)
     .eq('date', date);
   if (error) throw new Error(error.message);
-  const totals = fitnessTotalsFromItems(((data ?? []) as Record<string, unknown>[]).map(normalizeItem));
-  if (!totals) return;
+  const rows = (data ?? []) as Record<string, unknown>[];
+  if (!rows.length) return;
+  const totals = fitnessTotalsFromItems(nutritionItemsFromRows(rows)) ?? CLEARED_FOOD_TOTALS;
 
   const { data: existing, error: readError } = await supabase
     .from('fitness_daily')

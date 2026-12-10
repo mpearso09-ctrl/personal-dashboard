@@ -51,7 +51,10 @@ const MATCHERS: { name: string; source: string }[] = [
   { name: 'Eggs', source: '\\beggs?\\b' },
   { name: 'Super collagen', source: 'super\\s+collagen' },
   { name: 'AG1', source: 'athletic\\s+greens|\\bag\\s*1(?:\\s+greens?)?\\b|\\ba\\s+g\\s+1(?:\\s+greens?)?\\b|\\b81\\s+greens?\\b' },
-  { name: 'Protein', source: 'protein\\s+powder|\\bprotein\\b' },
+  // A bare "protein" also appears in macro labels ("36 g protein") and in dish
+  // names ("morning protein shake"). Matching every occurrence logged one shake
+  // as three items named Protein. Only an ingredient mention counts here.
+  { name: 'Protein', source: 'protein\\s+powder|(?<=\\bscoop\\s+of\\s+)protein\\b|\\bprotein\\s+scoop\\b' },
   { name: 'Water', source: '\\bwater\\b' },
 ];
 
@@ -96,6 +99,12 @@ export function segmentSpokenMeal(message: string): SpokenFood[] {
       }
     }
     if (!best) break;
+    const matched = text.slice(best.index, best.index + best.length);
+    // "36 g protein" is a nutrient of the dish in front of it, not another food.
+    if (isMacroLabel(text, best.index, matched)) {
+      cursor = best.index + best.length;
+      continue;
+    }
     hits.push(best);
     cursor = best.index + best.length;
   }
@@ -114,6 +123,7 @@ export function foodParseInstructions(): string {
 Change only what the new message asks for. Add foods that are not already listed. Update an existing id when they correct a portion ("actually make that 3 eggs") and re-estimate that line for the new amount. Delete an item only when they say they did not eat it. Never delete or rewrite foods they did not mention. If you are unsure which item they mean, ask in reply and return no operations.
 A single message often lists many foods. Return one operation per food, including each ingredient of a shake, bowl, or plate. Keep that food's quantity on its own line. Do not collapse a list into one item named breakfast, shake, or meal when the parts were spoken.
 Household words: AG1 and Athletic Greens are the same greens powder ("81 greens" means AG1). A protein scoop or scoop of protein is protein powder, separate from the greens. Super collagen is its own item. Egg whites are not whole eggs. Fried eggs are not egg whites. Sharp cheddar is not cottage cheese. Water is its own item when they say they used a cup of water.
+A number with a nutrient is not its own food. "36 g protein", "4 g carbs", "2 g fat", and "0 fiber" describe the dish they belong to, and must not become items named Protein, Carbs, Fat, or Fiber. When the message gives a dish and its calories, keep that dish's name: "morning protein shake 165 cal, 36 g protein" is one item named "Morning protein shake", not an item named Protein.
 
 Example message:
 ${BREAKFAST_MEAL_TEXT}
@@ -230,6 +240,12 @@ function readQuantity(before: string, after: string): string {
   }
   if (/^\s+scoops?\b/i.test(after)) return '1 scoop';
   return '1 serving';
+}
+
+function isMacroLabel(text: string, index: number, matched: string): boolean {
+  if (!/^(?:proteins?|carbs?|fats?|fib(?:er|re)s?|sugars?|sodium)$/i.test(matched.trim())) return false;
+  const before = text.slice(Math.max(0, index - 24), index);
+  return /\d+(?:\.\d+)?\s*(?:g(?:rams?)?|mg|milligrams?|kcal|cals?|calories?)?\s*$/i.test(before);
 }
 
 function trimNum(raw: string): string {

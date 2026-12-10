@@ -2,6 +2,9 @@
  * Home-serving estimates and the planner that turns a model object into
  * nutrition_items writes. A live model failure does not write these rows;
  * the transcript stays pending until Re-run.
+ *
+ * Messages that already state calories are parsed here, so a macro label
+ * such as "36 g protein" cannot be inserted as its own food.
  */
 
 export type FoodOp = 'add' | 'update' | 'delete';
@@ -140,12 +143,13 @@ export function foodPatch(operation: FoodOperation): FoodPatch {
 export function planNutritionChanges(
   existing: { id: string; name: string }[],
   operations: FoodOperation[],
+  sourceMessage = '',
 ): { inserts: FoodPatch[]; updates: { id: string; patch: FoodPatch }[]; deletes: string[] } {
   const ids = new Set(existing.map((item) => item.id));
   const inserts: FoodPatch[] = [];
   const updates: { id: string; patch: FoodPatch }[] = [];
   const deletes: string[] = [];
-  for (const operation of operations) {
+  for (const operation of collapseIdenticalFoods(operations, sourceMessage)) {
     if (operation.op === 'delete') {
       if (operation.id && ids.has(operation.id)) {
         deletes.push(operation.id);
@@ -280,6 +284,241 @@ function quantityLabel(count: number, unit: Unit | null, entry: Food): string {
   const shown = Number.isInteger(count) ? String(count) : String(Math.round(count * 10) / 10);
   const label = unit && unit !== 'each' ? unit : entry.unit === 'each' ? '' : entry.unit;
   return label ? `${shown} ${label}` : shown;
+}
+
+const ITEM_COUNT_WORDS: Record<string, number> = {
+  two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+};
+
+const MONTHS = new Set([
+  'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april', 'may',
+  'jun', 'june', 'jul', 'july', 'aug', 'august', 'sep', 'sept', 'september',
+  'oct', 'october', 'nov', 'november', 'dec', 'december',
+]);
+
+const MEASURE_UNITS = new Set([
+  'g', 'gram', 'grams', 'mg', 'milligram', 'milligrams',
+  'kcal', 'cal', 'cals', 'calorie', 'calories',
+  'oz', 'ounce', 'ounces', 'ml', 'kg', 'lb', 'lbs',
+  'cup', 'cups', 'tbsp', 'tsp', 'mcg',
+]);
+
+const STATED_COUNT_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+};
+
+export function normalizeFoodName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function foodNamePattern(name: string): string {
+  const words = normalizeFoodName(name).split(' ').filter(Boolean);
+  if (!words.length) return '(?!)';
+  return words.map((word) => `\\b${escapeRegExp(word)}s?\\b`).join('\\s+');
+}
+
+function wordTokens(value: string): string[] {
+  return value.toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
+}
+
+function countToken(token: string): number | null {
+  if (/^\d+(?:\.\d+)?$/.test(token)) {
+    const parsed = Number(token);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return ITEM_COUNT_WORDS[token] ?? null;
+}
+
+/**
+ * How many identical copies one logging request should keep.
+ * Macro amounts ("36 g protein") and dates ("Dec 10") are not item counts.
+ * "two morning protein shakes" or "multiple" keeps the copies.
+ */
+export function identicalCopiesAllowed(message: string, name: string): number {
+  const pattern = foodNamePattern(name);
+  if (pattern === '(?!)') return 1;
+  const text = message.toLowerCase();
+  const nameRe = new RegExp(pattern, 'gi');
+  let allowed = 1;
+  let match: RegExpExecArray | null;
+  while ((match = nameRe.exec(text)) !== null) {
+    const index = match.index ?? 0;
+    const before = wordTokens(text.slice(Math.max(0, index - 48), index));
+    if (before.length) {
+      const last = before[before.length - 1];
+      const gluedMeasure = /^\d+(?:\.\d+)?(?:g|mg|kcal|cal|oz|ml)$/.test(last);
+      if (!MEASURE_UNITS.has(last) && !gluedMeasure) {
+        for (let i = before.length - 1; i >= Math.max(0, before.length - 5); i--) {
+          const token = before[i];
+          if (MEASURE_UNITS.has(token)) break;
+          const count = countToken(token);
+          if (count == null) continue;
+          const prev = before[i - 1] ?? '';
+          if (MONTHS.has(prev)) continue;
+          if (count >= 2) allowed = Math.max(allowed, Math.floor(count));
+          break;
+        }
+      }
+    }
+    if (match.index === nameRe.lastIndex) nameRe.lastIndex += 1;
+  }
+  if (allowed === 1 && clearlyMultiple(text, pattern)) return Number.POSITIVE_INFINITY;
+  return allowed;
+}
+
+function clearlyMultiple(text: string, pattern: string): boolean {
+  const near = new RegExp(
+    `\\b(?:multiple|several|twice|another|a second)\\b(?:\\s+\\w+){0,5}\\s+${pattern}|${pattern}\\s+(?:\\w+\\s+){0,3}\\b(?:twice|x\\s*2)\\b`,
+    'i',
+  );
+  if (near.test(text)) return true;
+  return new RegExp(`\\b(?:x\\s*2|2\\s*x)\\b(?:\\s+\\w+){0,4}\\s+${pattern}`, 'i').test(text);
+}
+
+function macroSignature(operation: FoodOperation): string {
+  return MACRO_KEYS.map((key) => {
+    const value = operation[key];
+    return value == null ? '' : String(value);
+  }).join(',');
+}
+
+/**
+ * Within one logging request, drop add-operations that repeat the same
+ * normalized name and the same macros. A stated count of 2 or more, or
+ * "multiple" / "another", keeps those copies.
+ */
+export function collapseIdenticalFoods(operations: FoodOperation[], message: string): FoodOperation[] {
+  const seen = new Map<string, number>();
+  const kept: FoodOperation[] = [];
+  for (const operation of operations) {
+    if (operation.op !== 'add' || !operation.name?.trim()) {
+      kept.push(operation);
+      continue;
+    }
+    const key = `${normalizeFoodName(operation.name)}\u0000${macroSignature(operation)}`;
+    const used = seen.get(key) ?? 0;
+    if (used >= identicalCopiesAllowed(message, operation.name)) continue;
+    seen.set(key, used + 1);
+    kept.push(operation);
+  }
+  return kept;
+}
+
+function calorieMentions(text: string): number {
+  return text.match(/\d+(?:\.\d+)?\s*(?:k?cal|calories)\b/gi)?.length ?? 0;
+}
+
+function splitStatedClauses(message: string): string[] {
+  const clauses: string[] = [];
+  for (const part of message.split(/\s*;\s*/)) {
+    const pieces = part.split(/\s+\band\b\s+/i);
+    if (pieces.length > 1 && pieces.every((piece) => calorieMentions(piece) > 0)) clauses.push(...pieces);
+    else clauses.push(part);
+  }
+  return clauses.map((clause) => clause.trim()).filter((clause) => calorieMentions(clause) > 0);
+}
+
+function readMacro(text: string, label: string): number | null {
+  const match = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:g(?:rams?)?|mg)?\\s*(?:of\\s+)?(?:${label})\\b`, 'i'));
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+function leadingQuantity(name: string): { quantity: string; rest: string } | null {
+  const match = name.match(/^(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+(?:\.\d+)?)\s+(slices?|pieces?|scoops?|cups?|servings?|bowls?|glasses?)\s+of\s+(.+)$/i);
+  if (!match) return null;
+  const rawCount = match[1].toLowerCase();
+  const count = /^\d/.test(rawCount) ? Number(rawCount) : STATED_COUNT_WORDS[rawCount];
+  if (count == null || !(count > 0)) return null;
+  const unit = match[2].toLowerCase().replace(/s$/, '');
+  const shown = Number.isInteger(count) ? String(count) : String(Math.round(count * 10) / 10);
+  return { quantity: `${shown} ${count === 1 ? unit : `${unit}s`}`, rest: match[3].trim() };
+}
+
+function cleanStatedName(raw: string): { name: string; quantity: string | null } | null {
+  let text = raw.replace(/\s+/g, ' ').trim();
+  text = text.replace(/^(?:and|plus|also)\b\s*/i, '');
+  text = text.replace(/^(?:for\s+)?(?:breakfast|lunch|dinner|snack)\s+today\b\s*(?:\([^)]*\))?\s*[:,-]?\s*/i, '');
+  text = text.replace(/^(?:here(?:'|’)?s what i ate(?: today)?|i (?:just )?(?:had|ate))\b\s*[:,-]?\s*/i, '');
+  text = text.replace(/\b(?:about|around|roughly|approximately)\s*$/i, '');
+  text = text.replace(/^[,:;\-.\s]+/, '').replace(/[,:;\-.\s]+$/, '').trim();
+  if (!text) return null;
+  const leading = leadingQuantity(text);
+  const phrase = (leading?.rest ?? text).replace(/\s+/g, ' ').trim();
+  if (phrase.length < 2) return null;
+  return {
+    name: phrase.charAt(0).toUpperCase() + phrase.slice(1),
+    quantity: leading?.quantity ?? null,
+  };
+}
+
+function statedReply(operations: FoodOperation[]): string {
+  const names = operations.map((operation) => operation.name).filter(Boolean).join(' and ');
+  const calories = operations.reduce((sum, operation) => sum + (operation.calories ?? 0), 0);
+  const protein = operations.reduce((sum, operation) => sum + (operation.protein_g ?? 0), 0);
+  const caloriesLabel = Number.isInteger(calories) ? String(calories) : String(Math.round(calories * 10) / 10);
+  const proteinLabel = Number.isInteger(protein) ? String(protein) : String(Math.round(protein * 10) / 10);
+  return `Logged ${names}. ${caloriesLabel} kcal, ${proteinLabel} g protein.`;
+}
+
+const STATED_CALORIE = /^(.*?)(?:\b(?:about|around|roughly|approximately)\s+)?(\d+(?:\.\d+)?)\s*(?:k?cal|calories)\b([\s\S]*)$/i;
+
+function parseStatedClause(clause: string): FoodOperation | null {
+  const match = clause.match(STATED_CALORIE);
+  if (!match) return null;
+  const named = cleanStatedName(match[1] ?? '');
+  if (!named) return null;
+  const tail = match[3] ?? '';
+  return normalizeFoodOperation({
+    op: 'add',
+    name: named.name,
+    quantity: named.quantity,
+    calories: Number(match[2]),
+    protein_g: readMacro(tail, 'proteins?'),
+    fat_g: readMacro(tail, 'fats?'),
+    carbs_g: readMacro(tail, 'carbs?'),
+    fiber_g: readMacro(tail, 'fib(?:er|re)s?'),
+    sugar_g: readMacro(tail, 'sugars?'),
+    sodium_mg: readMacro(tail, 'sodium'),
+  });
+}
+
+/**
+ * Use the calories and macros written in the message. Null when the message
+ * does not state them, so a correction still goes to the model.
+ * "morning protein shake 165 cal, 36 g protein" stays one dish.
+ */
+export function statedFoodLog(message: string): { reply: string; operations: FoodOperation[] } | null {
+  if (looksLikeCorrection(message)) return null;
+  const clauses = splitStatedClauses(message);
+  if (!clauses.length) return null;
+  const operations: FoodOperation[] = [];
+  for (const clause of clauses) {
+    const parsed = parseStatedClause(clause);
+    if (!parsed?.name) return null;
+    operations.push(parsed);
+  }
+  if (calorieMentions(message) !== operations.length) return null;
+  return { reply: statedReply(operations), operations };
+}
+
+/**
+ * What one logging request will write. Stated macros win over model operations,
+ * then identical adds collapse unless the message asked for more than one.
+ */
+export function resolveFoodOperations(
+  message: string,
+  modelOperations: FoodOperation[] = [],
+): { reply: string | null; operations: FoodOperation[] } {
+  const stated = statedFoodLog(message);
+  if (stated) return { reply: stated.reply, operations: collapseIdenticalFoods(stated.operations, message) };
+  return { reply: null, operations: collapseIdenticalFoods(modelOperations, message) };
 }
 
 function clampMacro(key: MacroKey, value: number | null): number | null {

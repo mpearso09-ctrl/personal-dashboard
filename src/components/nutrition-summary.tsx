@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase-browser';
 import {
+  activeNutritionItemsQuery,
   dayTotals,
   formatMacro,
   macroStatus,
-  normalizeItem,
   normalizeSettings,
+  nutritionItemsFromRows,
   nutritionQueryMessage,
   type NutritionItem,
   type NutritionSettings,
@@ -28,7 +29,7 @@ export function NutritionSummary({ userId, date, compact = false }: { userId: st
     let cancel = false;
     async function load() {
       const [itemRes, settingRes] = await Promise.all([
-        supabase.from('nutrition_items').select('*').eq('user_id', userId).eq('date', date).order('created_at'),
+        activeNutritionItemsQuery(supabase, userId, date),
         supabase.from('nutrition_settings').select('tracked, targets').eq('user_id', userId).maybeSingle(),
       ]);
       if (cancel) return;
@@ -41,9 +42,9 @@ export function NutritionSummary({ userId, date, compact = false }: { userId: st
         return;
       }
       setError('');
-      const rows = (itemRes.data ?? []) as Record<string, unknown>[];
-      setItems(rows.map(normalizeItem));
-      setUpdatedAt(latestTimestamp(rows.map((row) => {
+      const raw = ((itemRes.data ?? []) as Record<string, unknown>[]).filter((row) => row.removed_at == null);
+      setItems(nutritionItemsFromRows(raw));
+      setUpdatedAt(latestTimestamp(raw.map((row) => {
         const updated = typeof row.updated_at === 'string' ? row.updated_at : null;
         const created = typeof row.created_at === 'string' ? row.created_at : null;
         return updated ?? created;
