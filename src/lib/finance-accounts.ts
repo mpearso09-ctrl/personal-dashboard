@@ -8,6 +8,7 @@ import {
   type StripDebt,
 } from './account-balances.ts';
 import { isActiveStatus, money, type EntityFilter } from './budget.ts';
+import { formatCurrencyDecimal } from './utils.ts';
 
 export const FINANCE_VIEWS = [
   { id: 'personal', label: 'Personal' },
@@ -42,6 +43,23 @@ export type FinanceAccount = StripAccount & {
 
 export type FinanceBalanceRow = AccountBalanceRow & {
   createdAt?: string | null;
+  updatedAt?: string | null;
+};
+
+/** One debt_snapshots row. Balance is the amount owed, stored positive or negative. */
+export type FinanceDebtSnapshot = {
+  debtId: string;
+  asOf: string;
+  balance: unknown;
+  status?: string | null;
+};
+
+/** gain is green, loss is red, flat is the muted zero. */
+export type FinanceChangeTone = 'gain' | 'loss' | 'flat';
+
+export type FinanceChangeLabel = {
+  text: string;
+  tone: FinanceChangeTone;
 };
 
 export type FinanceAccountLine = {
@@ -53,6 +71,11 @@ export type FinanceAccountLine = {
   balance: number | null;
   /** CAD amount counted in the total. Null when the account has no balance yet. */
   cadAmount: number | null;
+  /**
+   * CAD change since the previous close. Null when that account has no row dated before today.
+   * Positive means the balance went up.
+   */
+  changeCad: number | null;
   asOfLabel: string | null;
   staleLabel: string | null;
 };
@@ -62,6 +85,11 @@ export type FinanceDebtLine = {
   name: string;
   lender: string | null;
   balance: number;
+  /**
+   * Change in the amount owed, in CAD. Positive means more is owed.
+   * Null when there is no snapshot dated before today.
+   */
+  changeCad: number | null;
 };
 
 export type FinanceCardModel = {
@@ -70,6 +98,11 @@ export type FinanceCardModel = {
   subtitle: string;
   countLabel: string;
   subtotalCad: number;
+  /**
+   * Sum of the row changes on this card. Account cards sum account changes.
+   * Credit & loans sums the change in amount owed. Null when no row has a prior close.
+   */
+  changeCad: number | null;
   accounts: FinanceAccountLine[];
   debts: FinanceDebtLine[];
 };
@@ -83,6 +116,11 @@ export type FinanceOverviewModel = {
   view: FinanceView;
   totalLabel: string;
   totalCad: number;
+  /**
+   * Sum of per-account CAD changes in this view. Debts are not included.
+   * Null when no account in the view has a prior close.
+   */
+  totalChangeCad: number | null;
   owingCad: number;
   staleCount: number;
   statusLine: string | null;
@@ -93,6 +131,7 @@ type LatestReading = {
   date: string;
   balance: number;
   createdAt: string | null;
+  updatedAt: string | null;
 };
 
 export function parseFinanceView(value: string | null | undefined): FinanceView {
@@ -160,6 +199,89 @@ function formatAsOfDay(ymd: string): string {
   }).format(utc);
 }
 
+function roundCents(amount: number): number {
+  const rounded = Math.round(amount * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/** Clock in Halifax, e.g. 9:02 AM. */
+export function formatHalifaxClock(iso: string): string | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Halifax',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  const hour = get('hour');
+  const minute = get('minute');
+  const periodRaw = get('dayPeriod').replace(/\./g, '').toUpperCase();
+  if (!hour || !minute || !periodRaw) return null;
+  const period = periodRaw.startsWith('A') ? 'AM' : periodRaw.startsWith('P') ? 'PM' : periodRaw;
+  return `${hour}:${minute} ${period}`;
+}
+
+/**
+ * Time of the latest refresh. Today's row is the clock only ("9:02 AM").
+ * An older balance keeps its date so the time is not read as this morning.
+ */
+export function formatBalanceAsOf(balanceDate: string, today: string, instant: string | null): string {
+  const day = formatAsOfDay(balanceDate);
+  const clock = instant ? formatHalifaxClock(instant) : null;
+  if (clock && balanceDate === today) return clock;
+  if (clock) return `${day}, ${clock}`;
+  return day;
+}
+
+/** CAD change for an asset. Null when there is no previous close. USD is converted on each side at 1.37. */
+export function accountChangeCad(
+  currency: 'CAD' | 'USD',
+  current: number,
+  prior: number | null | undefined,
+): number | null {
+  if (prior == null) return null;
+  const currentCad = currency === 'USD' ? usdInCad(current) : current;
+  const priorCad = currency === 'USD' ? usdInCad(prior) : prior;
+  return roundCents(currentCad - priorCad);
+}
+
+/**
+ * Change in the amount owed. Debt rows are stored as a positive amount owed;
+ * a negative balance is the same debt with the sign flipped. Comparing absolute
+ * values keeps "less owed" negative either way.
+ * Null when there is no previous close.
+ */
+export function debtOwedChangeCad(current: number, prior: number | null | undefined): number | null {
+  if (prior == null) return null;
+  return roundCents(Math.abs(current) - Math.abs(prior));
+}
+
+/** Signed CAD change. Debt passes debt=true so a lower amount owed is a gain. */
+export function formatFinanceChange(amount: number, debt = false): FinanceChangeLabel {
+  const rounded = roundCents(amount);
+  if (rounded === 0) return { text: '$0', tone: 'flat' };
+  const text = rounded > 0
+    ? `+${formatCurrencyDecimal(rounded)}`
+    : `\u2212${formatCurrencyDecimal(Math.abs(rounded))}`;
+  const tone: FinanceChangeTone = debt
+    ? (rounded < 0 ? 'gain' : 'loss')
+    : (rounded > 0 ? 'gain' : 'loss');
+  return { text, tone };
+}
+
+function sumChanges(values: Array<number | null>): number | null {
+  let seen = false;
+  let total = 0;
+  for (const value of values) {
+    if (value == null) continue;
+    seen = true;
+    total += value;
+  }
+  return seen ? roundCents(total) : null;
+}
+
 export function accountsNeedUpdateLabel(count: number): string {
   return count === 1 ? '1 account needs an update' : `${count} accounts need an update`;
 }
@@ -195,22 +317,72 @@ function inView(entity: string | null | undefined, view: FinanceView): boolean {
   return true;
 }
 
-function latestByAccount(rows: FinanceBalanceRow[]): Map<string, LatestReading> {
-  const best = new Map<string, LatestReading>();
-  for (const row of rows) {
-    if (!row.accountId || !row.date) continue;
-    const prev = best.get(row.accountId);
-    if (prev && row.date < prev.date) continue;
-    best.set(row.accountId, {
-      date: row.date,
-      balance: money(row.balance),
-      createdAt: row.createdAt ?? null,
-    });
-  }
-  return best;
+function readingFrom(row: FinanceBalanceRow): LatestReading {
+  return {
+    date: row.date,
+    balance: money(row.balance),
+    createdAt: row.createdAt ?? null,
+    updatedAt: row.updatedAt ?? null,
+  };
 }
 
-function toLine(account: FinanceAccount, reading: LatestReading | undefined, today: string): FinanceAccountLine {
+/**
+ * Current reading is today's row when one exists, otherwise the newest row.
+ * Prior is the newest row dated before today. The same row can be both when
+ * nothing has been written today, and that comparison is a zero change.
+ */
+function balanceReadings(rows: FinanceBalanceRow[], today: string): {
+  current: Map<string, LatestReading>;
+  prior: Map<string, number>;
+} {
+  const latest = new Map<string, LatestReading>();
+  const todayRow = new Map<string, LatestReading>();
+  const prior = new Map<string, LatestReading>();
+  for (const row of rows) {
+    if (!row.accountId || !row.date) continue;
+    const reading = readingFrom(row);
+    const prevLatest = latest.get(row.accountId);
+    if (!prevLatest || row.date >= prevLatest.date) latest.set(row.accountId, reading);
+    if (row.date === today) {
+      const prevToday = todayRow.get(row.accountId);
+      if (!prevToday || row.date >= prevToday.date) todayRow.set(row.accountId, reading);
+    }
+    if (row.date < today) {
+      const prevPrior = prior.get(row.accountId);
+      if (!prevPrior || row.date >= prevPrior.date) prior.set(row.accountId, reading);
+    }
+  }
+  const current = new Map(latest);
+  for (const [id, reading] of todayRow) current.set(id, reading);
+  const priorBalance = new Map<string, number>();
+  for (const [id, reading] of prior) priorBalance.set(id, reading.balance);
+  return { current, prior: priorBalance };
+}
+
+function priorDebtBalances(rows: FinanceDebtSnapshot[], today: string): Map<string, number> {
+  const best = new Map<string, { asOf: string; balance: number }>();
+  for (const row of rows) {
+    if (!row.debtId || !row.asOf || row.asOf >= today) continue;
+    if (!isActiveStatus(row.status)) continue;
+    const prev = best.get(row.debtId);
+    if (prev && row.asOf < prev.asOf) continue;
+    best.set(row.debtId, { asOf: row.asOf, balance: money(row.balance) });
+  }
+  const prior = new Map<string, number>();
+  for (const [id, row] of best) prior.set(id, row.balance);
+  return prior;
+}
+
+function refreshedAt(reading: LatestReading): string | null {
+  return reading.updatedAt ?? reading.createdAt;
+}
+
+function toLine(
+  account: FinanceAccount,
+  reading: LatestReading | undefined,
+  prior: number | undefined,
+  today: string,
+): FinanceAccountLine {
   const currency = currencyOf(account.currency);
   const manual = account.balanceSource === 'manual';
   if (!reading) {
@@ -222,6 +394,7 @@ function toLine(account: FinanceAccount, reading: LatestReading | undefined, tod
       manual,
       balance: null,
       cadAmount: null,
+      changeCad: null,
       asOfLabel: null,
       staleLabel: null,
     };
@@ -229,8 +402,6 @@ function toLine(account: FinanceAccount, reading: LatestReading | undefined, tod
   const cadAmount = currency === 'USD' ? usdInCad(reading.balance) : reading.balance;
   const stale = staleDayCount(reading.date, today) != null;
   const day = formatAsOfDay(reading.date);
-  const stamped = reading.createdAt ? formatHalifaxDateTime(reading.createdAt) : null;
-  const sameDay = stamped != null && stamped.split(',')[0] === day;
   return {
     id: account.id,
     name: account.name,
@@ -239,17 +410,20 @@ function toLine(account: FinanceAccount, reading: LatestReading | undefined, tod
     manual,
     balance: reading.balance,
     cadAmount,
-    asOfLabel: sameDay && stamped ? stamped : day,
+    changeCad: accountChangeCad(currency, reading.balance, prior),
+    asOfLabel: formatBalanceAsOf(reading.date, today, refreshedAt(reading)),
     staleLabel: stale ? `Stale · last updated ${day}` : null,
   };
 }
 
-function toDebt(debt: StripDebt): FinanceDebtLine {
+function toDebt(debt: StripDebt, prior: number | undefined): FinanceDebtLine {
+  const balance = money(debt.balance);
   return {
     id: debt.id,
     name: debt.name,
     lender: debt.lender,
-    balance: money(debt.balance),
+    balance,
+    changeCad: debtOwedChangeCad(balance, prior),
   };
 }
 
@@ -268,19 +442,22 @@ function byAccount(a: FinanceAccount, b: FinanceAccount): number {
 function accountCard(
   def: { id: string; title: string; subtitle: string },
   accounts: FinanceAccount[],
-  latest: Map<string, LatestReading>,
+  current: Map<string, LatestReading>,
+  prior: Map<string, number>,
   today: string,
   debts: StripDebt[],
+  debtPrior: Map<string, number>,
 ): FinanceCardModel | null {
   if (accounts.length === 0) return null;
-  const lines = accounts.map((account) => toLine(account, latest.get(account.id), today));
-  const debtLines = debts.map(toDebt).sort((a, b) => a.name.localeCompare(b.name));
+  const lines = accounts.map((account) => toLine(account, current.get(account.id), prior.get(account.id), today));
+  const debtLines = debts.map((debt) => toDebt(debt, debtPrior.get(debt.id))).sort((a, b) => a.name.localeCompare(b.name));
   return {
     id: def.id,
     title: def.title,
     subtitle: def.subtitle,
     countLabel: countLabel(lines.length, 'account', 'accounts'),
     subtotalCad: sumAccounts(lines),
+    changeCad: sumChanges(lines.map((line) => line.changeCad)),
     accounts: lines,
     debts: debtLines,
   };
@@ -290,6 +467,7 @@ function accountCard(
  * Accounts overview for one scope.
  * The big total is the latest account balances in CAD. Debts stay in owingCad.
  * USD uses the same 1.37 rate as the account strip.
+ * Each change is against the newest account_balances row dated before today.
  */
 export function buildFinanceOverview(input: {
   view: FinanceView;
@@ -297,26 +475,30 @@ export function buildFinanceOverview(input: {
   accounts: FinanceAccount[];
   balances: FinanceBalanceRow[];
   debts: StripDebt[];
+  debtSnapshots?: FinanceDebtSnapshot[];
 }): FinanceOverviewModel {
-  const latest = latestByAccount(input.balances);
+  const { current, prior } = balanceReadings(input.balances, input.today);
+  const debtPrior = priorDebtBalances(input.debtSnapshots ?? [], input.today);
   const activeAccounts = input.accounts.filter((account) => isActiveStatus(account.status) && inView(account.entity, input.view));
   const activeDebts = input.debts.filter((debt) => isActiveStatus(debt.status) && inView(debt.entity, input.view));
 
-  const lines = activeAccounts.map((account) => toLine(account, latest.get(account.id), input.today));
+  const lines = activeAccounts.map((account) => toLine(account, current.get(account.id), prior.get(account.id), input.today));
   const totalCad = sumAccounts(lines);
-  const owingCad = sumDebts(activeDebts.map(toDebt));
+  const totalChangeCad = sumChanges(lines.map((line) => line.changeCad));
+  const owingCad = sumDebts(activeDebts.map((debt) => toDebt(debt, debtPrior.get(debt.id))));
   const staleCount = lines.filter((line) => line.staleLabel != null).length;
 
   let latestFeedAt: string | null = null;
   let latestFeedMs = Number.NEGATIVE_INFINITY;
   for (const account of activeAccounts) {
     if (account.balanceSource === 'manual') continue;
-    const createdAt = latest.get(account.id)?.createdAt;
-    if (!createdAt) continue;
-    const ms = Date.parse(createdAt);
+    const at = current.get(account.id);
+    const refreshed = at ? refreshedAt(at) : null;
+    if (!refreshed) continue;
+    const ms = Date.parse(refreshed);
     if (Number.isFinite(ms) && ms >= latestFeedMs) {
       latestFeedMs = ms;
-      latestFeedAt = createdAt;
+      latestFeedAt = refreshed;
     }
   }
 
@@ -341,7 +523,7 @@ export function buildFinanceOverview(input: {
   const sections: FinanceSectionModel[] = [];
   if (input.view !== 'business') {
     const cards = PERSONAL_CARDS
-      .map((def) => accountCard(def, buckets.get(def.id) ?? [], latest, input.today, []))
+      .map((def) => accountCard(def, buckets.get(def.id) ?? [], current, prior, input.today, [], debtPrior))
       .filter((card): card is FinanceCardModel => card != null);
     if (cards.length > 0) sections.push({ label: null, cards });
   }
@@ -350,16 +532,18 @@ export function buildFinanceOverview(input: {
       .map((def) => accountCard(
         def,
         buckets.get(def.id) ?? [],
-        latest,
+        current,
+        prior,
         input.today,
         debtsByGroup.get(def.id as BalanceGroupId) ?? [],
+        debtPrior,
       ))
       .filter((card): card is FinanceCardModel => card != null);
     if (cards.length > 0) sections.push({ label: input.view === 'both' ? 'BUSINESSES' : null, cards });
   }
   if (input.view !== 'business') {
     const personalDebts = (debtsByGroup.get('personal') ?? [])
-      .map(toDebt)
+      .map((debt) => toDebt(debt, debtPrior.get(debt.id)))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (personalDebts.length > 0) {
       sections.push({
@@ -370,6 +554,7 @@ export function buildFinanceOverview(input: {
           subtitle: 'Kept out of the total',
           countLabel: countLabel(personalDebts.length, 'debt', 'debts'),
           subtotalCad: sumDebts(personalDebts),
+          changeCad: sumChanges(personalDebts.map((debt) => debt.changeCad)),
           accounts: [],
           debts: personalDebts,
         }],
@@ -381,6 +566,7 @@ export function buildFinanceOverview(input: {
     view: input.view,
     totalLabel: FINANCE_TOTAL_LABEL[input.view],
     totalCad,
+    totalChangeCad,
     owingCad,
     staleCount,
     statusLine: financeStatusLine(latestFeedAt, staleCount),

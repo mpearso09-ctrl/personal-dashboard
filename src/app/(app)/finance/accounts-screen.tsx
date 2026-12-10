@@ -16,12 +16,14 @@ import {
 import {
   FINANCE_VIEWS,
   buildFinanceOverview,
+  formatFinanceChange,
   parseFinanceView,
   type FinanceAccount,
   type FinanceAccountLine,
   type FinanceBalanceRow,
   type FinanceCardModel,
   type FinanceDebtLine,
+  type FinanceDebtSnapshot,
   type FinanceView,
 } from '@/lib/finance-accounts';
 import { halifaxToday } from '@/lib/budget';
@@ -54,6 +56,14 @@ type BalanceQueryRow = {
   date: string;
   balance: unknown;
   created_at: string | null;
+  updated_at?: string | null;
+};
+
+type DebtSnapshotQueryRow = {
+  debt_id: string;
+  as_of: string;
+  balance: unknown;
+  status: string | null;
 };
 
 function owingAmount(amount: number): string {
@@ -71,6 +81,7 @@ export function AccountsScreen() {
   const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
   const [debts, setDebts] = useState<StripDebt[]>([]);
   const [balances, setBalances] = useState<FinanceBalanceRow[]>([]);
+  const [debtSnapshots, setDebtSnapshots] = useState<FinanceDebtSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -137,39 +148,93 @@ export function AccountsScreen() {
       status: row.status,
     }));
 
+    const balanceDay = halifaxToday();
     let nextBalances: FinanceBalanceRow[] = [];
     if (nextAccounts.length > 0) {
-      const pages = await Promise.all(nextAccounts.map(async (account) => {
-        const { data, error: balanceError } = await supabase
+      const loadBalancePage = async (accountId: string, withUpdated: boolean) => {
+        if (withUpdated) {
+          const { data, error } = await supabase
+            .from('account_balances')
+            .select('account_id, date, balance, created_at, updated_at')
+            .eq('household_id', householdId)
+            .eq('account_id', accountId)
+            .lte('date', balanceDay)
+            .order('date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(2);
+          return { data: (data ?? null) as BalanceQueryRow[] | null, error };
+        }
+        const { data, error } = await supabase
           .from('account_balances')
           .select('account_id, date, balance, created_at')
           .eq('household_id', householdId)
-          .eq('account_id', account.id)
+          .eq('account_id', accountId)
+          .lte('date', balanceDay)
           .order('date', { ascending: false })
           .order('created_at', { ascending: false })
-          .limit(1);
-        return { data, error: balanceError };
-      }));
+          .limit(2);
+        return {
+          data: ((data ?? null) as Array<Omit<BalanceQueryRow, 'updated_at'>> | null)?.map((row) => ({
+            ...row,
+            updated_at: null,
+          })) ?? null,
+          error,
+        };
+      };
+      let pages = await Promise.all(nextAccounts.map((account) => loadBalancePage(account.id, true)));
       if (!current()) return;
+      const missingUpdatedAt = pages.some((page) => page.error && /updated_at/i.test(page.error.message));
+      if (missingUpdatedAt) {
+        pages = await Promise.all(nextAccounts.map((account) => loadBalancePage(account.id, false)));
+        if (!current()) return;
+      }
       if (pages.some((page) => page.error)) {
         setError('Account balances are not available yet.');
         setLoading(false);
         return;
       }
       nextBalances = pages.flatMap((page) =>
-        ((page.data ?? []) as BalanceQueryRow[]).map((row) => ({
+        (page.data ?? []).map((row) => ({
           accountId: row.account_id,
           date: row.date,
           balance: row.balance,
           createdAt: row.created_at,
+          updatedAt: row.updated_at ?? null,
         })),
       );
+    }
+
+    let nextSnapshots: FinanceDebtSnapshot[] = [];
+    if (nextDebts.length > 0) {
+      const snapPages = await Promise.all(nextDebts.map(async (debt) => {
+        const { data, error: snapError } = await supabase
+          .from('debt_snapshots')
+          .select('debt_id, as_of, balance, status')
+          .eq('household_id', householdId)
+          .eq('debt_id', debt.id)
+          .lte('as_of', balanceDay)
+          .order('as_of', { ascending: false })
+          .limit(2);
+        return { data, error: snapError };
+      }));
+      if (!current()) return;
+      if (!snapPages.some((page) => page.error)) {
+        nextSnapshots = snapPages.flatMap((page) =>
+          ((page.data ?? []) as DebtSnapshotQueryRow[]).map((row) => ({
+            debtId: row.debt_id,
+            asOf: row.as_of,
+            balance: row.balance,
+            status: row.status,
+          })),
+        );
+      }
     }
 
     if (!current()) return;
     setAccounts(nextAccounts);
     setDebts(nextDebts);
     setBalances(nextBalances);
+    setDebtSnapshots(nextSnapshots);
     setLoading(false);
   }, [householdId, householdLoading]);
 
@@ -188,8 +253,8 @@ export function AccountsScreen() {
 
   const today = halifaxToday();
   const overview = useMemo(
-    () => buildFinanceOverview({ view, today, accounts, balances, debts }),
-    [view, today, accounts, balances, debts],
+    () => buildFinanceOverview({ view, today, accounts, balances, debts, debtSnapshots }),
+    [view, today, accounts, balances, debts, debtSnapshots],
   );
 
   function selectView(next: FinanceView) {
@@ -226,9 +291,10 @@ export function AccountsScreen() {
       setFieldError(result.error);
       return;
     }
+    const savedAt = new Date().toISOString();
     setBalances((rows) => [
       ...rows.filter((row) => row.accountId !== accountId || row.date !== result.date),
-      { accountId, date: result.date, balance: result.balance, createdAt: new Date().toISOString() },
+      { accountId, date: result.date, balance: result.balance, createdAt: savedAt, updatedAt: savedAt },
     ]);
     setEditingId(null);
     setDraft('');
@@ -281,6 +347,7 @@ export function AccountsScreen() {
             <p className="text-[clamp(2.5rem,12vw,3.5rem)] font-semibold leading-none tracking-tight text-white tabular-nums">
               {formatCurrencyDecimal(overview.totalCad)}
             </p>
+            <ChangeFigure amount={overview.totalChangeCad} prominent />
             <p className="text-sm text-zinc-400 tabular-nums">
               {`Owing on credit & loans: ${owingAmount(overview.owingCad)}`}
             </p>
@@ -379,7 +446,10 @@ function AccountCard({
           <span className="block text-xs text-zinc-500">{card.countLabel}</span>
         </span>
         <span className="flex shrink-0 items-center gap-2">
-          <span className="text-base font-semibold text-white tabular-nums">{amount}</span>
+          <span className="text-right">
+            <span className="block text-base font-semibold text-white tabular-nums">{amount}</span>
+            <ChangeFigure amount={card.changeCad} debt={card.id === 'credit'} />
+          </span>
           <ChevronDown aria-hidden="true" className={cn('h-5 w-5 text-zinc-400 transition-transform', open && 'rotate-180')} />
         </span>
       </button>
@@ -432,7 +502,7 @@ function AccountRow({ line }: { line: FinanceAccountLine }) {
       <div className="min-w-0">
         <p className="text-base font-medium text-white">{title}</p>
         {line.asOfLabel ? (
-          <p className="text-sm text-zinc-400">As of {line.asOfLabel}</p>
+          <p className="text-sm text-zinc-400">as of {line.asOfLabel}</p>
         ) : (
           <p className="text-sm text-zinc-500">No balance yet</p>
         )}
@@ -444,6 +514,7 @@ function AccountRow({ line }: { line: FinanceAccountLine }) {
       {line.balance != null && line.cadAmount != null ? (
         <div className="shrink-0 text-right">
           <p className="text-base font-semibold text-white tabular-nums">{formatCurrencyDecimal(line.cadAmount)}</p>
+          <ChangeFigure amount={line.changeCad} />
           {line.currency === 'USD' ? (
             <p className="text-xs text-zinc-500 tabular-nums">{formatNativeBalance(line.balance, 'USD')} at {USD_CAD_RATE}</p>
           ) : null}
@@ -460,8 +531,29 @@ function DebtRow({ debt }: { debt: FinanceDebtLine }) {
         {debt.name}
         {debt.lender ? <span className="text-zinc-400"> · {debt.lender}</span> : null}
       </p>
-      <p className="shrink-0 text-base font-semibold text-white tabular-nums">{owingAmount(debt.balance)}</p>
+      <div className="shrink-0 text-right">
+        <p className="text-base font-semibold text-white tabular-nums">{owingAmount(debt.balance)}</p>
+        <ChangeFigure amount={debt.changeCad} debt />
+      </div>
     </li>
+  );
+}
+
+function ChangeFigure({ amount, debt = false, prominent = false }: { amount: number | null; debt?: boolean; prominent?: boolean }) {
+  if (amount == null) return null;
+  const change = formatFinanceChange(amount, debt);
+  return (
+    <span
+      className={cn(
+        'block font-medium tabular-nums',
+        prominent ? 'text-sm' : 'text-xs',
+        change.tone === 'gain' && 'text-emerald-400',
+        change.tone === 'loss' && 'text-red-400',
+        change.tone === 'flat' && 'text-zinc-500',
+      )}
+    >
+      {change.text}
+    </span>
   );
 }
 
