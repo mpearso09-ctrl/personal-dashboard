@@ -67,7 +67,10 @@ export type FinanceAccountLine = {
   name: string;
   last4: string | null;
   currency: 'CAD' | 'USD';
+  /** Hand-entered account. Kraken is a feed, so this stays false for it. */
   manual: boolean;
+  /** Update button. Manual accounts, plus Kraken as an optional override. */
+  allowManualOverride: boolean;
   balance: number | null;
   /** CAD amount counted in the total. Null when the account has no balance yet. */
   cadAmount: number | null;
@@ -299,6 +302,25 @@ function currencyOf(value: string | null | undefined): 'CAD' | 'USD' {
   return value?.trim().toUpperCase() === 'USD' ? 'USD' : 'CAD';
 }
 
+/** Kraken's daily sync writes account_balances with source feed. The name is the stable flag. */
+export function isKrakenAccount(name: string | null | undefined): boolean {
+  return (name ?? '').toLowerCase().includes('kraken');
+}
+
+/** The "you enter this" label, and exclusion from the automatic-update clock. */
+export function showsAsManualBalance(account: { name?: string | null; balanceSource: string | null }): boolean {
+  if (isKrakenAccount(account.name)) return false;
+  return account.balanceSource === 'manual';
+}
+
+/**
+ * Who gets the Update button. This is not "balance_source === manual":
+ * Kraken stays overridable after it is classified as a feed.
+ */
+export function allowsManualBalanceOverride(account: { name?: string | null; balanceSource: string | null }): boolean {
+  return account.balanceSource === 'manual' || isKrakenAccount(account.name);
+}
+
 function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
@@ -384,7 +406,8 @@ function toLine(
   today: string,
 ): FinanceAccountLine {
   const currency = currencyOf(account.currency);
-  const manual = account.balanceSource === 'manual';
+  const manual = showsAsManualBalance(account);
+  const allowManualOverride = allowsManualBalanceOverride(account);
   if (!reading) {
     return {
       id: account.id,
@@ -392,6 +415,7 @@ function toLine(
       last4: account.last4,
       currency,
       manual,
+      allowManualOverride,
       balance: null,
       cadAmount: null,
       changeCad: null,
@@ -408,6 +432,7 @@ function toLine(
     last4: account.last4,
     currency,
     manual,
+    allowManualOverride,
     balance: reading.balance,
     cadAmount,
     changeCad: accountChangeCad(currency, reading.balance, prior),
@@ -491,7 +516,7 @@ export function buildFinanceOverview(input: {
   let latestFeedAt: string | null = null;
   let latestFeedMs = Number.NEGATIVE_INFINITY;
   for (const account of activeAccounts) {
-    if (account.balanceSource === 'manual') continue;
+    if (showsAsManualBalance(account)) continue;
     const at = current.get(account.id);
     const refreshed = at ? refreshedAt(at) : null;
     if (!refreshed) continue;

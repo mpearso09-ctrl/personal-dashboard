@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import { InputField } from '@/app/(app)/finances/shared';
 import {
@@ -14,42 +14,53 @@ import {
   type ReimbursementEditorRow,
   type ReimbursementEntity,
 } from '@/lib/reimbursements';
-import { cn, formatCurrencyDecimal, formatDate } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 
 export function ReimbursementForm({
   rows,
   defaultDate,
   defaultEntity,
+  editRequest,
   busy,
   error,
   onSave,
-  onArchive,
 }: {
   rows: ReimbursementEditorRow[];
   defaultDate: string;
   defaultEntity: ReimbursementEntity;
+  editRequest: { id: string; nonce: number } | null;
   busy: boolean;
   error: string | null;
   onSave: (draft: ReimbursementDraft, id: string | null) => Promise<string | null>;
-  onArchive: (id: string) => Promise<string | null>;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReimbursementDraft>(() => emptyReimbursementDraft(defaultDate, defaultEntity));
-  const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [seenRequest, setSeenRequest] = useState('');
+
+  const requested = editRequest
+    ? rows.find((row) => row.id === editRequest.id)
+    : undefined;
+  const requestKey = editRequest ? `${editRequest.id}:${editRequest.nonce}:${requested ? 'ready' : 'wait'}` : '';
+  if (requestKey !== seenRequest) {
+    setSeenRequest(requestKey);
+    if (requested) {
+      setEditingId(requested.id);
+      setDraft(draftFromReimbursement(requested));
+      setLocalError(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!editRequest) return;
+    rootRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [editRequest]);
 
   function startNew() {
     setEditingId(null);
     setDraft(emptyReimbursementDraft(defaultDate, defaultEntity));
     setLocalError(null);
-    setConfirmArchiveId(null);
-  }
-
-  function startEdit(row: ReimbursementEditorRow) {
-    setEditingId(row.id);
-    setDraft(draftFromReimbursement(row));
-    setLocalError(null);
-    setConfirmArchiveId(null);
   }
 
   async function save() {
@@ -66,24 +77,14 @@ export function ReimbursementForm({
     startNew();
   }
 
-  async function archive(id: string) {
-    setLocalError(null);
-    const message = await onArchive(id);
-    if (message) {
-      setLocalError(message);
-      return;
-    }
-    if (editingId === id) startNew();
-    setConfirmArchiveId(null);
-  }
-
   const shownError = localError || error;
+  const editingRow = editingId ? rows.find((row) => row.id === editingId) : undefined;
 
   return (
-    <div className="space-y-4 border-t border-zinc-800 pt-4">
+    <div ref={rootRef} className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
       <div>
-        <h3 className="text-sm font-semibold text-white">{editingId ? 'Edit reimbursement' : 'New reimbursement'}</h3>
-        <p className="mt-1 text-xs text-zinc-500">The original charge stays read-only. The Accountant links it. The list follows the month and entity filter above.</p>
+        <h2 className="text-base font-semibold text-white">{editingId ? 'Edit reimbursement' : 'New reimbursement'}</h2>
+        <p className="mt-1 text-sm text-zinc-400">The original charge stays read-only. The Accountant links it.</p>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -161,7 +162,7 @@ export function ReimbursementForm({
         Paid
       </label>
 
-      {editingId ? <LinkedCharge row={rows.find((row) => row.id === editingId)} /> : (
+      {editingId ? <LinkedCharge row={editingRow} /> : (
         <p className="text-xs text-zinc-500">Original charge: left blank until the Accountant links it.</p>
       )}
 
@@ -183,45 +184,6 @@ export function ReimbursementForm({
           </button>
         ) : null}
       </div>
-
-      <ul className="space-y-2">
-        {rows.length === 0 ? <li className="text-sm text-zinc-500">No reimbursements in this view.</li> : null}
-        {rows.map((row) => (
-          <li key={row.id} className="rounded-lg bg-zinc-800 px-3 py-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-white break-words">{row.reason}</div>
-                <div className="mt-1 text-xs text-zinc-400 leading-relaxed">
-                  {formatDate(row.date)}
-                  {' · '}
-                  {ENTITY_LABELS[row.entity]}
-                  {row.reimbursedBy ? ` · ${PAYER_LABELS[row.reimbursedBy]} owes it` : ' · Nobody assigned'}
-                  {row.markedPaid ? ' · Paid' : ' · Outstanding'}
-                  {row.notes ? ` · ${row.notes}` : ''}
-                </div>
-                <div className="mt-1 text-xs text-zinc-500">
-                  {row.charge ? `Original charge: ${row.charge}` : 'No charge linked yet'}
-                </div>
-              </div>
-              <div className="text-sm font-semibold text-white shrink-0">{formatCurrencyDecimal(row.amount)}</div>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" onClick={() => startEdit(row)} disabled={busy} className="px-3 py-2 rounded-lg text-sm bg-zinc-700 text-white min-h-[44px] disabled:opacity-50">
-                Edit
-              </button>
-              {confirmArchiveId === row.id ? (
-                <button type="button" onClick={() => void archive(row.id)} disabled={busy} className="px-3 py-2 rounded-lg text-sm bg-red-600/80 text-white min-h-[44px] disabled:opacity-50">
-                  Confirm archive
-                </button>
-              ) : (
-                <button type="button" onClick={() => setConfirmArchiveId(row.id)} disabled={busy} className="px-3 py-2 rounded-lg text-sm bg-zinc-700 text-zinc-200 min-h-[44px] disabled:opacity-50">
-                  Archive
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

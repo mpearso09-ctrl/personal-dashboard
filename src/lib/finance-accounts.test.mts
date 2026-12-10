@@ -149,7 +149,10 @@ test('personal cards group chequing, savings plus allowance, investments, then c
   assert.deepEqual(investments.accounts.map((item) => item.name), ['iTRADE', 'TFSA', 'Kraken']);
   assert.equal(investments.subtotalCad, 300 + 80 + usdInCad(100));
   const kraken = investments.accounts[2];
-  assert.equal(kraken.manual, true);
+  assert.equal(kraken.manual, false);
+  assert.equal(kraken.allowManualOverride, true);
+  assert.equal(chequing.accounts[0].manual, false);
+  assert.equal(chequing.accounts[0].allowManualOverride, false);
   assert.equal(kraken.currency, 'USD');
   assert.equal(kraken.balance, 100);
   assert.equal(kraken.cadAmount, 137);
@@ -185,11 +188,11 @@ test('a fresh view has no stale line, and a manual-only feed time is left out', 
     today: TODAY,
     accounts: [
       account({ id: 'cheq', name: 'Chequing', accountType: 'chequing' }),
-      account({ id: 'kraken', name: 'Kraken', accountType: 'investments', currency: 'USD', balanceSource: 'manual' }),
+      account({ id: 'jar', name: 'Cash jar', accountType: 'savings', balanceSource: 'manual' }),
     ],
     balances: [
       { accountId: 'cheq', date: '2026-12-08', balance: 10, createdAt: '2026-12-08T15:00:00.000Z' },
-      { accountId: 'kraken', date: '2026-12-09', balance: 5, createdAt: '2026-12-09T20:00:00.000Z' },
+      { accountId: 'jar', date: '2026-12-09', balance: 5, createdAt: '2026-12-09T20:00:00.000Z' },
     ],
     debts: [],
   });
@@ -201,11 +204,47 @@ test('a fresh view has no stale line, and a manual-only feed time is left out', 
   const manualStale = buildFinanceOverview({
     view: 'personal',
     today: TODAY,
-    accounts: [account({ id: 'kraken', name: 'Kraken', balanceSource: 'manual', accountType: 'investments' })],
-    balances: [{ accountId: 'kraken', date: '2026-12-01', balance: 5, createdAt: '2026-12-09T20:00:00.000Z' }],
+    accounts: [account({ id: 'jar', name: 'Cash jar', balanceSource: 'manual', accountType: 'savings' })],
+    balances: [{ accountId: 'jar', date: '2026-12-01', balance: 5, createdAt: '2026-12-09T20:00:00.000Z' }],
     debts: [],
   });
   assert.equal(manualStale.statusLine, '1 account needs an update');
+  assert.equal(card(manualStale, 'savings').accounts[0].allowManualOverride, true);
+});
+
+test('Kraken stays a feed account and keeps a manual override', () => {
+  const named = buildFinanceOverview({
+    view: 'personal',
+    today: TODAY,
+    accounts: [
+      account({
+        id: 'kraken',
+        name: 'Kraken Account - Crypto',
+        accountType: 'investments',
+        currency: 'USD',
+        balanceSource: 'manual',
+      }),
+    ],
+    balances: [{ accountId: 'kraken', date: '2026-12-01', balance: 100, createdAt: '2026-12-09T20:00:00.000Z' }],
+    debts: [],
+  });
+  const line = card(named, 'investments').accounts[0];
+  assert.equal(line.manual, false);
+  assert.equal(line.allowManualOverride, true);
+  assert.equal(line.staleLabel, 'Stale · last updated Dec 1');
+  assert.equal(named.statusLine, 'Updated Dec 9, 4:00 p.m. · 1 account needs an update');
+
+  const fed = buildFinanceOverview({
+    view: 'personal',
+    today: TODAY,
+    accounts: [account({ id: 'kraken', name: 'Kraken', accountType: 'investments', balanceSource: 'feed' })],
+    balances: [{ accountId: 'kraken', date: '2026-12-09', balance: 10, createdAt: '2026-12-09T15:00:00.000Z' }],
+    debts: [],
+  });
+  const fedLine = card(fed, 'investments').accounts[0];
+  assert.equal(fedLine.manual, false);
+  assert.equal(fedLine.allowManualOverride, true);
+  assert.equal(fedLine.staleLabel, null);
 });
 
 test('Halifax clock is 9:02 AM, and the as-of line uses the later refresh', () => {

@@ -19,18 +19,7 @@ import {
 } from 'recharts';
 import { groupColor } from '@/lib/budget';
 import { ALLOWANCE_NOTE, SHORT_SAVINGS_NOTE, type BudgetStory } from '@/lib/budget-story';
-import type { ReimbursementDraft, ReimbursementEntity } from '@/lib/reimbursements';
 import { cn, formatCurrencyDecimal } from '@/lib/utils';
-import { ReimbursementForm } from './reimbursement-form';
-
-export type ReimbursementEditing = {
-  defaultDate: string;
-  defaultEntity: ReimbursementEntity;
-  busy: boolean;
-  error: string | null;
-  onSave: (draft: ReimbursementDraft, id: string | null) => Promise<string | null>;
-  onArchive: (id: string) => Promise<string | null>;
-};
 
 const tooltipStyle = {
   contentStyle: { backgroundColor: '#18181b', border: '1px solid #3f3f46', borderRadius: '8px', color: '#fff' },
@@ -310,9 +299,8 @@ function GroupsChapter({ story }: { story: BudgetStory }) {
   );
 }
 
-function MoneyInChapter({ story, editing }: { story: BudgetStory; editing: ReimbursementEditing | null }) {
+function MoneyInChapter({ story }: { story: BudgetStory }) {
   const money = story.moneyIn;
-  const editorRows = money.reimbursements.flatMap((bucket) => bucket.items);
   return (
     <Chapter eyebrow="4 · Money in" title="Money in" headline={money.headline}>
       {money.rows.length > 0 ? <ul className="space-y-3">
@@ -332,43 +320,10 @@ function MoneyInChapter({ story, editing }: { story: BudgetStory; editing: Reimb
           );
         })}
       </ul> : null}
-      {money.reimbursements.length > 0 && (
-        <div className="space-y-3">
-          <h3 className="text-sm font-semibold text-white">Reimbursements</h3>
-          {money.reimbursements.map((bucket) => (
-            <div key={bucket.key} className="rounded-lg bg-zinc-800 px-3 py-2">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-sm font-medium text-white">{bucket.label}</span>
-                <span className="text-xs text-zinc-400">{formatCurrencyDecimal(bucket.received)} paid of {formatCurrencyDecimal(bucket.expected)}</span>
-              </div>
-              <ul className="mt-2 space-y-1">
-                {bucket.items.map((item) => (
-                  <li key={item.id} className="text-xs text-zinc-300">
-                    <span className="text-zinc-100">{item.reason}</span>
-                    {' · '}
-                    {formatCurrencyDecimal(item.amount)}
-                    {item.paid ? ' · paid' : ' · outstanding'}
-                    {item.charge ? ` · original charge ${item.charge}` : ''}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-      {editing ? (
-        <ReimbursementForm
-          key={`${editing.defaultDate}-${editing.defaultEntity}`}
-          rows={editorRows}
-          defaultDate={editing.defaultDate}
-          defaultEntity={editing.defaultEntity}
-          busy={editing.busy}
-          error={editing.error}
-          onSave={editing.onSave}
-          onArchive={editing.onArchive}
-        />
-      ) : null}
-      <Link href="/finances?tab=Income" className="inline-flex items-center text-sm text-blue-400 underline min-h-[44px]">Open the Income tab</Link>
+      <div className="flex flex-wrap gap-x-4">
+        <Link href="/finance/reimbursements" className="inline-flex items-center text-sm text-blue-400 underline min-h-[44px]">Open reimbursements</Link>
+        <Link href="/finances?tab=Income" className="inline-flex items-center text-sm text-blue-400 underline min-h-[44px]">Open the Income tab</Link>
+      </div>
     </Chapter>
   );
 }
@@ -675,13 +630,13 @@ function DetailsChapter({ story }: { story: BudgetStory }) {
   );
 }
 
-export function BudgetStoryView({ story, reimbursementEditing = null }: { story: BudgetStory; reimbursementEditing?: ReimbursementEditing | null }) {
+export function BudgetStoryView({ story }: { story: BudgetStory }) {
   return (
     <div className="space-y-4">
       <MonthChapter story={story} />
       <UpcomingChapter story={story} />
       <GroupsChapter story={story} />
-      <MoneyInChapter story={story} editing={reimbursementEditing} />
+      <MoneyInChapter story={story} />
       {story.showPersonalChapters ? <SavingsChapter story={story} /> : null}
       <DebtChapter story={story} />
       {story.showPersonalChapters ? <NetWorthChapter story={story} /> : null}
