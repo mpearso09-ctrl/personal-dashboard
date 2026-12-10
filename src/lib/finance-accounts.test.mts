@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { usdInCad } from './account-balances.ts';
 import {
+  accountChangeCad,
   budgetPageRedirect,
   buildFinanceOverview,
+  debtOwedChangeCad,
+  formatBalanceAsOf,
+  formatFinanceChange,
+  formatHalifaxClock,
   formatHalifaxDateTime,
   parseBudgetEntity,
   parseBudgetMonth,
@@ -12,6 +17,7 @@ import {
   type FinanceCardModel,
   type FinanceOverviewModel,
 } from './finance-accounts.ts';
+import { formatCurrencyDecimal } from './utils.ts';
 
 const TODAY = '2026-12-09';
 
@@ -151,8 +157,8 @@ test('personal cards group chequing, savings plus allowance, investments, then c
   assert.equal(kraken.balance, 100);
   assert.equal(kraken.cadAmount, 137);
   assert.equal(kraken.staleLabel, 'Stale · last updated Dec 1');
-  assert.equal(kraken.asOfLabel, 'Dec 1, 4:00 p.m.');
-  assert.equal(chequing.accounts[0].asOfLabel, 'Dec 9, 11:00 a.m.');
+  assert.equal(kraken.asOfLabel, 'Dec 1, 4:00 PM');
+  assert.equal(chequing.accounts[0].asOfLabel, '11:00 AM');
 
   const credit = card(personal, 'credit');
   assert.equal(credit.title, 'Credit & loans');
@@ -239,6 +245,154 @@ test('Kraken stays a feed account and keeps a manual override', () => {
   assert.equal(fedLine.manual, false);
   assert.equal(fedLine.allowManualOverride, true);
   assert.equal(fedLine.staleLabel, null);
+});
+
+test('Halifax clock is 9:02 AM, and the as-of line uses the later refresh', () => {
+  assert.equal(formatHalifaxClock('2026-12-09T13:02:00.000Z'), '9:02 AM');
+  assert.equal(formatHalifaxClock('2026-07-15T02:30:00.000Z'), '11:30 PM');
+  assert.equal(formatHalifaxClock('not-a-date'), null);
+  assert.equal(formatBalanceAsOf('2026-12-09', '2026-12-09', '2026-12-09T13:02:00.000Z'), '9:02 AM');
+  assert.equal(formatBalanceAsOf('2026-12-01', '2026-12-09', '2026-12-01T20:00:00.000Z'), 'Dec 1, 4:00 PM');
+  assert.equal(formatBalanceAsOf('2026-12-06', '2026-12-09', null), 'Dec 6');
+
+  const refreshed = buildFinanceOverview({
+    view: 'personal',
+    today: TODAY,
+    accounts: [account({ id: 'cheq', name: 'Chequing' })],
+    balances: [{
+      accountId: 'cheq',
+      date: TODAY,
+      balance: 10,
+      createdAt: '2026-12-09T07:30:00.000Z',
+      updatedAt: '2026-12-09T13:02:00.000Z',
+    }],
+    debts: [],
+  });
+  assert.equal(card(refreshed, 'chequing').accounts[0].asOfLabel, '9:02 AM');
+  assert.equal(refreshed.statusLine, null);
+  assert.equal(card(refreshed, 'chequing').accounts[0].staleLabel, null);
+});
+
+test('balance change is against the previous close, in CAD, and skips a missing prior day', () => {
+  const up = formatFinanceChange(12.5);
+  const down = formatFinanceChange(-12.5);
+  const flat = formatFinanceChange(0);
+  assert.equal(up.tone, 'gain');
+  assert.equal(up.text, `+${formatCurrencyDecimal(12.5)}`);
+  assert.equal(down.tone, 'loss');
+  assert.equal(down.text.charCodeAt(0), 0x2212);
+  assert.equal(down.text, `\u2212${formatCurrencyDecimal(12.5)}`);
+  assert.deepEqual(flat, { text: '$0', tone: 'flat' });
+  assert.equal(accountChangeCad('CAD', 100, null), null);
+  assert.equal(accountChangeCad('USD', 200, 100), usdInCad(200) - usdInCad(100));
+
+  const model = buildFinanceOverview({
+    view: 'personal',
+    today: '2026-12-10',
+    accounts: [
+      account({ id: 'cheq', name: 'Chequing', accountType: 'chequing', sortOrder: 1 }),
+      account({ id: 'save', name: 'Savings', accountType: 'savings', sortOrder: 2 }),
+      account({ id: 'new', name: 'New', accountType: 'chequing', sortOrder: 3 }),
+      account({ id: 'quiet', name: 'Quiet', accountType: 'savings', sortOrder: 4 }),
+      account({ id: 'kraken', name: 'Kraken', accountType: 'investments', currency: 'USD', sortOrder: 5 }),
+      account({ id: 'stale', name: 'Old chequing', accountType: 'chequing', sortOrder: 6 }),
+    ],
+    balances: [
+      { accountId: 'cheq', date: '2026-12-10', balance: 1100 },
+      { accountId: 'cheq', date: '2026-12-08', balance: 1000 },
+      { accountId: 'cheq', date: '2026-12-07', balance: 50 },
+      { accountId: 'save', date: '2026-12-10', balance: 80 },
+      { accountId: 'save', date: '2026-12-09', balance: 100 },
+      { accountId: 'new', date: '2026-12-10', balance: 40 },
+      { accountId: 'quiet', date: '2026-12-10', balance: 25 },
+      { accountId: 'quiet', date: '2026-12-09', balance: 25 },
+      { accountId: 'kraken', date: '2026-12-10', balance: 200 },
+      { accountId: 'kraken', date: '2026-12-05', balance: 100 },
+      { accountId: 'stale', date: '2026-12-06', balance: 70 },
+      { accountId: 'stale', date: '2026-12-05', balance: 10 },
+    ],
+    debts: [],
+  });
+
+  const chequing = card(model, 'chequing');
+  const byId = new Map(chequing.accounts.map((item) => [item.id, item]));
+  assert.equal(byId.get('cheq')?.changeCad, 100);
+  assert.equal(byId.get('new')?.changeCad, null);
+  assert.equal(byId.get('stale')?.changeCad, 0);
+  assert.equal(byId.get('stale')?.staleLabel, 'Stale · last updated Dec 6');
+  assert.equal(chequing.changeCad, 100);
+  assert.equal(card(model, 'savings').changeCad, -20);
+  assert.equal(card(model, 'investments').accounts[0].changeCad, usdInCad(200) - usdInCad(100));
+  assert.equal(card(model, 'investments').changeCad, usdInCad(200) - usdInCad(100));
+  const expectedTotal = 100 + -20 + 0 + (usdInCad(200) - usdInCad(100));
+  assert.equal(model.totalChangeCad, expectedTotal);
+  assert.equal(formatFinanceChange(card(model, 'savings').changeCad ?? 0).tone, 'loss');
+  assert.equal(formatFinanceChange(0).text, '$0');
+});
+
+test('debt change colours a lower amount owed as a gain, for either sign', () => {
+  assert.equal(debtOwedChangeCad(1100, null), null);
+  assert.equal(debtOwedChangeCad(1100, 1200), -100);
+  assert.equal(debtOwedChangeCad(-900, -800), 100);
+  assert.equal(formatFinanceChange(-100, true).tone, 'gain');
+  assert.equal(formatFinanceChange(-100, true).text.charCodeAt(0), 0x2212);
+  assert.equal(formatFinanceChange(100, true).tone, 'loss');
+  assert.equal(formatFinanceChange(100, true).text.startsWith('+'), true);
+  assert.equal(formatFinanceChange(0, true).tone, 'flat');
+
+  const model = buildFinanceOverview({
+    view: 'both',
+    today: '2026-12-10',
+    accounts: [
+      account({ id: 'cheq', name: 'Chequing', sortOrder: 1 }),
+      account({ id: 'fw', name: 'Frameworks operating', entity: 'frameworks', sortOrder: 1 }),
+    ],
+    balances: [
+      { accountId: 'cheq', date: '2026-12-10', balance: 500 },
+      { accountId: 'cheq', date: '2026-12-09', balance: 450 },
+      { accountId: 'fw', date: '2026-12-10', balance: 80 },
+      { accountId: 'fw', date: '2026-12-09', balance: 70 },
+    ],
+    debts: [
+      { id: 'visa', name: 'Visa', lender: 'RBC', balance: 1100, entity: 'personal', status: 'active' },
+      { id: 'loc', name: 'Line of credit', lender: null, balance: -900, entity: 'personal', status: 'active' },
+      { id: 'fresh', name: 'New card', lender: null, balance: 50, entity: 'personal', status: 'active' },
+      { id: 'cra', name: 'CRA', lender: null, balance: 400, entity: 'frameworks', status: 'active' },
+    ],
+    debtSnapshots: [
+      { debtId: 'visa', asOf: '2026-12-10', balance: 1100 },
+      { debtId: 'visa', asOf: '2026-12-09', balance: 1200 },
+      { debtId: 'loc', asOf: '2026-12-09', balance: -800 },
+      { debtId: 'cra', asOf: '2026-12-08', balance: 450 },
+      { debtId: 'visa', asOf: '2026-12-01', balance: 2000, status: 'archived' },
+    ],
+  });
+
+  const credit = card(model, 'credit');
+  const debts = new Map(credit.debts.map((debt) => [debt.id, debt]));
+  assert.equal(debts.get('visa')?.changeCad, -100);
+  assert.equal(debts.get('loc')?.changeCad, 100);
+  assert.equal(debts.get('fresh')?.changeCad, null);
+  assert.equal(credit.changeCad, 0);
+  assert.equal(formatFinanceChange(credit.changeCad ?? 0, true).tone, 'flat');
+  assert.equal(card(model, 'frameworks').changeCad, 10);
+  assert.equal(card(model, 'frameworks').debts[0].changeCad, -50);
+  assert.equal(model.totalChangeCad, 60);
+  assert.equal(model.owingCad, 1100 - 900 + 50 + 400);
+
+  const business = buildFinanceOverview({
+    view: 'business',
+    today: '2026-12-10',
+    accounts: [account({ id: 'fw', name: 'Frameworks operating', entity: 'frameworks' })],
+    balances: [
+      { accountId: 'fw', date: '2026-12-10', balance: 80 },
+      { accountId: 'fw', date: '2026-12-09', balance: 70 },
+    ],
+    debts: [{ id: 'cra', name: 'CRA', lender: null, balance: 400, entity: 'frameworks', status: 'active' }],
+    debtSnapshots: [{ debtId: 'cra', asOf: '2026-12-08', balance: 450 }],
+  });
+  assert.equal(business.totalChangeCad, 10);
+  assert.equal(card(business, 'frameworks').debts[0].changeCad, -50);
 });
 
 test('/budget keeps month, entity, and any other query on the way to Finance', () => {
