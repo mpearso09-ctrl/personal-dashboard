@@ -22,13 +22,6 @@ import {
   shiftMonth,
   type EntityFilter,
 } from '@/lib/budget';
-import {
-  reimbursementArchiveWrite,
-  reimbursementEntity,
-  reimbursementSaveWrite,
-  writeDeletesRow,
-  type ReimbursementDraft,
-} from '@/lib/reimbursements';
 import { buildBudgetStory, type BudgetStoryInput, type StoryAccount, type StoryBalance, type StoryBill, type StoryCategory, type StoryCharge, type StoryDebt, type StoryGoal, type StoryMonthRow, type StoryReimbursement, type StorySnapshot, type StoryTxn } from '@/lib/budget-story';
 import type { CuratedNetWorthEntry } from '@/lib/budget';
 import { parseBudgetEntity, parseBudgetMonth } from '@/lib/finance-accounts';
@@ -56,7 +49,7 @@ async function loadPages<T>(
 
 export function BudgetScreen() {
   const { user, loading: authLoading } = useAuth();
-  const { householdId, canEditFinances } = useHousehold();
+  const { householdId } = useHousehold();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -65,8 +58,6 @@ export function BudgetScreen() {
   const [showDividends, setShowDividends] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [reimbBusy, setReimbBusy] = useState(false);
-  const [reimbError, setReimbError] = useState<string | null>(null);
   const [payload, setPayload] = useState<Omit<BudgetStoryInput, 'month' | 'today' | 'entity' | 'showDividends' | 'viewerId'> | null>(null);
 
   const today = halifaxToday();
@@ -234,61 +225,6 @@ export function BudgetScreen() {
     });
   }, [payload, month, today, entity, showDividends, user?.id]);
 
-  const defaultReimbDate = today >= month && today <= monthEnd(month) ? today : month;
-  const defaultReimbEntity = reimbursementEntity(entity === 'all' ? 'personal' : entity);
-
-  const saveReimbursement = useCallback(async (draft: ReimbursementDraft, id: string | null) => {
-    if (!user || !householdId) return 'Sign in to save a reimbursement.';
-    const write = reimbursementSaveWrite({
-      id,
-      userId: user.id,
-      householdId,
-      draft,
-      now: new Date().toISOString(),
-    });
-    if (writeDeletesRow(write)) return 'Reimbursements are archived, not deleted.';
-    setReimbBusy(true);
-    setReimbError(null);
-    const supabase = createClient();
-    const result = write.op === 'insert'
-      ? await supabase.from('reimbursements').insert(write.row)
-      : await supabase.from('reimbursements').update(write.patch).eq('id', write.id).eq('household_id', householdId);
-    if (result.error) {
-      setReimbBusy(false);
-      return 'Could not save that reimbursement.';
-    }
-    const generation = ++requestId.current;
-    const refreshed = await load(generation, true);
-    setReimbBusy(false);
-    if (!refreshed) setReimbError('Saved, but the page could not refresh.');
-    return refreshed ? null : 'Saved, but the page could not refresh.';
-  }, [user, householdId, load]);
-
-  const archiveReimbursement = useCallback(async (id: string) => {
-    if (!householdId) return 'Sign in to archive a reimbursement.';
-    const write = reimbursementArchiveWrite(id);
-    if (write.op !== 'update' || write.patch.status !== 'archived' || writeDeletesRow(write)) {
-      return 'Could not archive that reimbursement.';
-    }
-    setReimbBusy(true);
-    setReimbError(null);
-    const supabase = createClient();
-    const { error: archiveError } = await supabase
-      .from('reimbursements')
-      .update(write.patch)
-      .eq('id', write.id)
-      .eq('household_id', householdId);
-    if (archiveError) {
-      setReimbBusy(false);
-      return 'Could not archive that reimbursement.';
-    }
-    const generation = ++requestId.current;
-    const refreshed = await load(generation, true);
-    setReimbBusy(false);
-    if (!refreshed) setReimbError('Archived, but the page could not refresh.');
-    return refreshed ? null : 'Archived, but the page could not refresh.';
-  }, [householdId, load]);
-
   if (authLoading || (user && !householdId)) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -356,17 +292,7 @@ export function BudgetScreen() {
           <p className="text-sm text-zinc-400">Budget data is not available yet.</p>
         </div>
       ) : story ? (
-        <BudgetStoryView
-          story={story}
-          reimbursementEditing={canEditFinances ? {
-            defaultDate: defaultReimbDate,
-            defaultEntity: defaultReimbEntity,
-            busy: reimbBusy,
-            error: reimbError,
-            onSave: saveReimbursement,
-            onArchive: archiveReimbursement,
-          } : null}
-        />
+        <BudgetStoryView story={story} />
       ) : null}
 
       <section aria-labelledby="older-history-heading" className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5">

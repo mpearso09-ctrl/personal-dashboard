@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 const TABS = [
   { href: '/finance', label: 'Accounts', current: (path: string) => path === '/finance' },
   { href: '/finance/budget', label: 'Budget', current: (path: string) => path.startsWith('/finance/budget') },
+  { href: '/finance/reimbursements', label: 'Reimbursements', current: (path: string) => path.startsWith('/finance/reimbursements') },
 ] as const;
 
 export function FinanceTabs() {
@@ -22,7 +23,7 @@ export function FinanceTabs() {
             href={tab.href}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'flex flex-1 items-center justify-center rounded-lg px-3 text-sm font-medium min-h-[44px] transition-colors',
+              'flex flex-1 items-center justify-center rounded-lg px-2 text-center text-xs font-medium leading-tight min-h-[44px] transition-colors sm:px-3 sm:text-sm',
               active ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:bg-zinc-800 hover:text-white',
             )}
           >
