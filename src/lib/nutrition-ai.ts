@@ -3,7 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import {
   type NutritionItem,
-  normalizeItem,
+  activeNutritionItemsQuery,
+  nutritionItemsFromRows,
+  softRemovePatch,
   syncFitnessNutritionFromFood,
 } from './nutrition';
 import {
@@ -19,6 +21,7 @@ import {
   isFoodModelUnavailable,
   normalizeFoodOperation,
   planNutritionChanges,
+  resolveFoodOperations,
   type FoodOperation,
 } from './nutrition-estimate';
 
@@ -159,6 +162,8 @@ async function parseFoodMessage(
   items: NutritionItem[],
   history: { role: string; content: string }[],
 ): Promise<{ reply: string; operations: FoodOperation[] }> {
+  const stated = resolveFoodOperations(message);
+  if (stated.reply) return { reply: stated.reply, operations: stated.operations };
   try {
     const parsed = await generateText({
       model: nutritionModel() as typeof DEFAULT_NUTRITION_MODEL,
@@ -170,12 +175,15 @@ async function parseFoodMessage(
     if (!output) throw new Error('The food parser returned nothing.');
     return {
       reply: output.reply,
-      operations: mergeSpokenFoods(
-        output.operations.slice(0, 20).map((operation) => normalizeFoodOperation(operation)),
-        segmentSpokenMeal(message),
+      operations: resolveFoodOperations(
         message,
-        items.map((item) => item.name),
-      ),
+        mergeSpokenFoods(
+          output.operations.slice(0, 20).map((operation) => normalizeFoodOperation(operation)),
+          segmentSpokenMeal(message),
+          message,
+          items.map((item) => item.name),
+        ),
+      ).operations,
     };
   } catch (err) {
     console.error('nutrition parse failed', err instanceof Error ? err.message : err);
@@ -202,12 +210,12 @@ async function commitParsedMeal(
   omitMessageId?: string,
 ): Promise<string> {
   const [{ data: itemRows, error: itemError }, { data: messageRows, error: messageError }] = await Promise.all([
-    supabase.from('nutrition_items').select('*').eq('user_id', userId).eq('date', date).order('created_at'),
+    activeNutritionItemsQuery(supabase, userId, date),
     supabase.from('nutrition_messages').select('id, role, content').eq('user_id', userId).eq('date', date).order('created_at').limit(12),
   ]);
   if (itemError) throw new Error(itemError.message);
   if (messageError) throw new Error(messageError.message);
-  const items = ((itemRows ?? []) as Record<string, unknown>[]).map(normalizeItem);
+  const items = nutritionItemsFromRows((itemRows ?? []) as Record<string, unknown>[]);
   const rows = (messageRows ?? []) as { id: string; role: string; content: string }[];
   const omitIndex = omitMessageId ? rows.findIndex((row) => row.id === omitMessageId) : -1;
   const history = rows.filter((row, index) => {
@@ -216,7 +224,7 @@ async function commitParsedMeal(
     return true;
   }).map((row) => ({ role: row.role, content: row.content }));
   const output = await parseFoodMessage(message, items, history);
-  await applyOperations(supabase, userId, date, items, output.operations);
+  await applyOperations(supabase, userId, date, items, output.operations, message);
   await syncFitnessNutritionFromFood(supabase, userId, date);
   return output.reply.trim().slice(0, 600) || 'Updated the food log. These numbers are estimates.';
 }
@@ -291,10 +299,16 @@ async function applyOperations(
   date: string,
   existing: NutritionItem[],
   operations: FoodOperation[],
+  message: string,
 ) {
-  const plan = planNutritionChanges(existing, operations);
+  const plan = planNutritionChanges(existing, operations, message);
   for (const id of plan.deletes) {
-    const { error } = await supabase.from('nutrition_items').delete().eq('id', id).eq('user_id', userId);
+    const { error } = await supabase
+      .from('nutrition_items')
+      .update(softRemovePatch('Removed while updating the food log.'))
+      .eq('id', id)
+      .eq('user_id', userId)
+      .is('removed_at', null);
     if (error) throw new Error(error.message);
   }
   const updatedAt = new Date().toISOString();
@@ -304,7 +318,8 @@ async function applyOperations(
       .update({ ...update.patch, updated_at: updatedAt })
       .eq('id', update.id)
       .eq('user_id', userId)
-      .eq('date', date);
+      .eq('date', date)
+      .is('removed_at', null);
     if (error) throw new Error(error.message);
   }
   for (const patch of plan.inserts) {

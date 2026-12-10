@@ -31,6 +31,12 @@ Content-Type: application/json
 
 The reply is JSON: {"reply": "..."} — read it back to me.
 
+To list, correct, or remove one food entry, POST one of these instead of {"message":...}:
+{"action":"list","date":"YYYY-MM-DD"}
+{"action":"edit","id":"<uuid>","name":"Morning protein shake","quantity":"1","calories":165,"protein_g":36,"fat_g":2,"carbs_g":4,"fiber_g":0}
+{"action":"remove","id":"<uuid>","reason":"duplicate"}
+list omits date for today (Halifax). It returns each item's id, name, quantity, macros, and created_at, and skips removed rows. edit changes only the fields you send. remove sets removed_at and does not delete the row.
+
 Examples of messages to send:
 - "Log 2 eggs, 2 slices of toast and a coffee with milk for breakfast"
 - "Log my saved meal chicken and rice, 1.5 servings"

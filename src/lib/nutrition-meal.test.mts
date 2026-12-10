@@ -102,6 +102,12 @@ test('foods the model already returned are not duplicated', () => {
   assert.equal(merged.length, detected.length);
 });
 
+test('macro labels are not extra protein foods', () => {
+  const message = 'Breakfast today (Dec 10): morning protein shake 165 cal, 36 g protein, 4 g carbs, 2 g fat, 0 fiber; and one slice of sourdough toast with a bit of butter, about 135 cal, 4 g protein, 20 g carbs, 4 g fat, 1 g fiber';
+  const names = segmentSpokenMeal(message).map((item) => item.name);
+  assert.equal(names.filter((name) => name === 'Protein').length, 0);
+});
+
 test('a model outage saves no food rows', () => {
   const pending = pendingFoodResult();
   assert.equal(pending.pending, true);
