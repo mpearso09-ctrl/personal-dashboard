@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { allowsManualBalanceOverride } from '@/lib/finance-accounts';
 import { halifaxToday, isActiveStatus } from '@/lib/budget';
 import { parseBalanceInput } from '@/lib/account-balances';
 import { createClient } from '@/lib/supabase-server';
@@ -12,7 +13,8 @@ export type UpdateBalanceResult =
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Upsert today's manual balance for one account.
+ * Upsert today's balance for one account that still accepts a hand entry.
+ * Manual accounts, and Kraken (a feed that keeps an optional override).
  * household_id comes from the account row. user_id is the signed-in user.
  * RLS still has to allow the write; view-only members are rejected here as well.
  */
@@ -29,12 +31,16 @@ export async function updateManualBalance(accountId: string, rawBalance: string)
 
     const { data: account, error: accountError } = await supabase
       .from('accounts')
-      .select('id, household_id, balance_source, status')
+      .select('id, name, household_id, balance_source, status')
       .eq('id', accountId)
       .maybeSingle();
     if (accountError || !account?.household_id) return { ok: false, error: 'Account not found.' };
     if (!isActiveStatus(account.status)) return { ok: false, error: 'This account is archived.' };
-    if (account.balance_source !== 'manual') return { ok: false, error: 'This account is updated from its feed.' };
+    const name = typeof account.name === 'string' ? account.name : '';
+    const balanceSource = typeof account.balance_source === 'string' ? account.balance_source : null;
+    if (!allowsManualBalanceOverride({ name, balanceSource })) {
+      return { ok: false, error: 'This account is updated from its feed.' };
+    }
 
     const { data: member, error: memberError } = await supabase
       .from('household_members')

@@ -390,7 +390,7 @@ function AccountCard({
               {card.accounts.map((line) => (
                 <li key={line.id} className="border-b border-zinc-800 px-4 py-3 last:border-b-0">
                   <AccountRow line={line} />
-                  {line.manual && canUpdate ? (
+                  {line.allowManualOverride && canUpdate ? (
                     <ManualBalanceEditor
                       line={line}
                       editing={editingId === line.id}

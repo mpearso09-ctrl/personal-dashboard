@@ -43,8 +43,8 @@ export function ReimbursementsTab({
     <div className="space-y-6">
       <p className="rounded-lg border border-amber-600/40 bg-amber-950/40 px-3 py-2 text-sm text-amber-100">
         Reimbursements are edited on the{' '}
-        <Link href="/finance/budget" className="underline font-medium">Budget page</Link>
-        . This tab is read-only.
+        <Link href="/finance/reimbursements" className="underline font-medium">Reimbursements tab</Link>
+        . This list is read-only.
       </p>
       {/* Outstanding total */}
       <Card className="border-amber-600/30">
