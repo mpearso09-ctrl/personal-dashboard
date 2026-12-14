@@ -13,6 +13,7 @@ import {
   parseBudgetEntity,
   parseBudgetMonth,
   parseFinanceView,
+  staleBalancesIncludedLabel,
   type FinanceAccount,
   type FinanceCardModel,
   type FinanceOverviewModel,
@@ -169,6 +170,7 @@ test('personal cards group chequing, savings plus allowance, investments, then c
   assert.equal(credit.subtotalCad, 1500.5);
   assert.equal(credit.accounts.length, 0);
   assert.equal(credit.countLabel, '2 debts');
+  assert.equal(credit.debts.every((debt) => debt.asOfLabel == null && debt.staleLabel == null), true);
 });
 
 test('a business savings account stays on its company card', () => {
@@ -393,6 +395,81 @@ test('debt change colours a lower amount owed as a gain, for either sign', () =>
   });
   assert.equal(business.totalChangeCad, 10);
   assert.equal(card(business, 'frameworks').debts[0].changeCad, -50);
+});
+
+test('a debt shows its as-of date, and a balance older than two days counts as stale once', () => {
+  assert.equal(staleBalancesIncludedLabel(0), null);
+  assert.equal(staleBalancesIncludedLabel(1), 'Includes 1 stale balance');
+  assert.equal(staleBalancesIncludedLabel(2), 'Includes 2 stale balances');
+
+  const debts = [
+    { id: 'visa', name: 'Visa', lender: 'RBC', balance: 1200, entity: 'personal', status: 'active', as_of: '2026-12-08' },
+    { id: 'loc', name: 'Line of credit', lender: null, balance: 300, entity: 'personal', status: 'active', as_of: '2026-12-06' },
+    { id: 'today', name: 'Today card', lender: null, balance: 15, entity: 'personal', status: 'active', as_of: '2026-12-09' },
+    { id: 'two', name: 'Two days', lender: null, balance: 8, entity: 'personal', status: 'active', as_of: '2026-12-07' },
+    { id: 'none', name: 'Store card', lender: null, balance: 20, entity: 'personal', status: 'active', as_of: null },
+    { id: 'blank', name: 'Blank date', lender: null, balance: 5, entity: 'personal', status: 'active', as_of: '   ' },
+    { id: 'padded', name: 'Padded', lender: null, balance: 9, entity: 'personal', status: 'active', as_of: '  2026-12-01  ' },
+    { id: 'old', name: 'Old card', lender: null, balance: 40, entity: 'personal', status: 'archived', as_of: '2026-01-01' },
+    { id: 'cra', name: 'CRA', lender: null, balance: 400, entity: 'frameworks', status: 'active', as_of: '2026-12-01' },
+    { id: 'voided', name: 'Voided loan', lender: null, balance: 10, entity: 'mmp', status: 'void', as_of: '2026-01-01' },
+  ];
+  const accounts = [
+    account({ id: 'cheq', name: 'Chequing', sortOrder: 1 }),
+    account({ id: 'fw', name: 'Frameworks operating', entity: 'frameworks', sortOrder: 1 }),
+  ];
+  const balances = [
+    { accountId: 'cheq', date: '2026-12-09', balance: 100, createdAt: '2026-12-09T15:00:00.000Z' },
+    { accountId: 'fw', date: '2026-12-06', balance: 50, createdAt: '2026-12-06T13:00:00.000Z' },
+  ];
+
+  const both = buildFinanceOverview({ view: 'both', today: TODAY, accounts, balances, debts });
+  const credit = card(both, 'credit');
+  const byId = new Map(credit.debts.map((debt) => [debt.id, debt]));
+  assert.equal(byId.get('visa')?.asOfLabel, 'Dec 8');
+  assert.equal(byId.get('visa')?.asOfLabel, formatBalanceAsOf('2026-12-08', TODAY, null));
+  assert.equal(byId.get('visa')?.staleLabel, null);
+  assert.equal(byId.get('loc')?.asOfLabel, 'Dec 6');
+  assert.equal(byId.get('loc')?.staleLabel, 'Stale · last updated Dec 6');
+  assert.equal(byId.get('today')?.asOfLabel, 'Dec 9');
+  assert.equal(byId.get('today')?.staleLabel, null);
+  assert.equal(byId.get('two')?.asOfLabel, 'Dec 7');
+  assert.equal(byId.get('two')?.staleLabel, null);
+  assert.equal(byId.get('none')?.asOfLabel, null);
+  assert.equal(byId.get('none')?.staleLabel, null);
+  assert.equal(byId.get('blank')?.asOfLabel, null);
+  assert.equal(byId.get('blank')?.staleLabel, null);
+  assert.equal(byId.get('padded')?.asOfLabel, 'Dec 1');
+  assert.equal(byId.get('padded')?.staleLabel, 'Stale · last updated Dec 1');
+  assert.equal(byId.has('old'), false);
+  assert.equal(byId.has('cra'), false);
+
+  const cra = card(both, 'frameworks').debts[0];
+  assert.equal(cra.name, 'CRA');
+  assert.equal(cra.asOfLabel, 'Dec 1');
+  assert.equal(cra.staleLabel, 'Stale · last updated Dec 1');
+
+  const personal = buildFinanceOverview({ view: 'personal', today: TODAY, accounts, balances, debts });
+  const business = buildFinanceOverview({ view: 'business', today: TODAY, accounts, balances, debts });
+  // Personal: loc + padded. Business: the Dec 6 operating account, plus CRA. Both is that sum, once each.
+  assert.equal(personal.staleCount, 2);
+  assert.equal(business.staleCount, 2);
+  assert.equal(both.staleCount, personal.staleCount + business.staleCount);
+  assert.equal(both.staleCount, 4);
+  assert.equal(personal.statusLine, 'Updated Dec 9, 11:00 a.m. · 2 accounts need an update');
+  assert.equal(business.statusLine, 'Updated Dec 6, 9:00 a.m. · 2 accounts need an update');
+  assert.equal(
+    both.statusLine,
+    'Updated Dec 9, 11:00 a.m. · 4 accounts need an update',
+  );
+  assert.deepEqual(
+    card(personal, 'credit').debts.filter((debt) => debt.staleLabel != null).map((debt) => debt.id).sort(),
+    ['loc', 'padded'],
+  );
+  assert.deepEqual(
+    card(business, 'frameworks').debts.filter((debt) => debt.staleLabel != null).map((debt) => debt.id),
+    ['cra'],
+  );
 });
 
 test('/budget keeps month, entity, and any other query on the way to Finance', () => {

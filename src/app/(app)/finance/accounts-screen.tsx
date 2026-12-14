@@ -18,6 +18,7 @@ import {
   buildFinanceOverview,
   formatFinanceChange,
   parseFinanceView,
+  staleBalancesIncludedLabel,
   type FinanceAccount,
   type FinanceAccountLine,
   type FinanceBalanceRow,
@@ -49,6 +50,7 @@ type DebtQueryRow = {
   balance: unknown;
   entity: string | null;
   status: string | null;
+  as_of: string | null;
 };
 
 type BalanceQueryRow = {
@@ -117,7 +119,7 @@ export function AccountsScreen() {
         .order('sort_order'),
       supabase
         .from('debts')
-        .select('id, name, lender, balance, entity, status')
+        .select('id, name, lender, balance, entity, status, as_of')
         .eq('household_id', householdId)
         .order('name'),
     ]);
@@ -146,6 +148,7 @@ export function AccountsScreen() {
       balance: row.balance,
       entity: row.entity,
       status: row.status,
+      as_of: row.as_of,
     }));
 
     const balanceDay = halifaxToday();
@@ -430,6 +433,7 @@ function AccountCard({
 }) {
   const panelId = `finance-card-${card.id}`;
   const amount = card.id === 'credit' ? owingAmount(card.subtotalCad) : formatCurrencyDecimal(card.subtotalCad);
+  const staleDebtNote = staleBalancesIncludedLabel(card.debts.filter((debt) => debt.staleLabel != null).length);
 
   return (
     <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900">
@@ -449,6 +453,9 @@ function AccountCard({
           <span className="text-right">
             <span className="block text-base font-semibold text-white tabular-nums">{amount}</span>
             <ChangeFigure amount={card.changeCad} debt={card.id === 'credit'} />
+            {staleDebtNote ? (
+              <span className="block text-xs font-medium text-amber-300">{staleDebtNote}</span>
+            ) : null}
           </span>
           <ChevronDown aria-hidden="true" className={cn('h-5 w-5 text-zinc-400 transition-transform', open && 'rotate-180')} />
         </span>
@@ -527,10 +534,18 @@ function AccountRow({ line }: { line: FinanceAccountLine }) {
 function DebtRow({ debt }: { debt: FinanceDebtLine }) {
   return (
     <li className="flex items-start justify-between gap-3 px-4 py-3">
-      <p className="min-w-0 text-base font-medium text-white">
-        {debt.name}
-        {debt.lender ? <span className="text-zinc-400"> · {debt.lender}</span> : null}
-      </p>
+      <div className="min-w-0">
+        <p className="text-base font-medium text-white">
+          {debt.name}
+          {debt.lender ? <span className="text-zinc-400"> · {debt.lender}</span> : null}
+        </p>
+        {debt.asOfLabel ? (
+          <p className="text-sm text-zinc-400">as of {debt.asOfLabel}</p>
+        ) : null}
+        {debt.staleLabel ? (
+          <p className="text-sm font-medium text-amber-300">{debt.staleLabel}</p>
+        ) : null}
+      </div>
       <div className="shrink-0 text-right">
         <p className="text-base font-semibold text-white tabular-nums">{owingAmount(debt.balance)}</p>
         <ChangeFigure amount={debt.changeCad} debt />
