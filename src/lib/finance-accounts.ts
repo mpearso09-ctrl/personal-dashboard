@@ -93,6 +93,10 @@ export type FinanceDebtLine = {
    * Null when there is no snapshot dated before today.
    */
   changeCad: number | null;
+  /** Calendar day of debts.as_of, e.g. Dec 8. Null when the debt has no as-of date. */
+  asOfLabel: string | null;
+  /** Set when as_of is more than two days before today. */
+  staleLabel: string | null;
 };
 
 export type FinanceCardModel = {
@@ -289,6 +293,12 @@ export function accountsNeedUpdateLabel(count: number): string {
   return count === 1 ? '1 account needs an update' : `${count} accounts need an update`;
 }
 
+/** Amber note beside a card subtotal when that card's debts include a stale balance. */
+export function staleBalancesIncludedLabel(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1 ? 'Includes 1 stale balance' : `Includes ${count} stale balances`;
+}
+
 export function financeStatusLine(latestFeedAt: string | null, staleCount: number): string | null {
   if (staleCount <= 0) return null;
   const need = accountsNeedUpdateLabel(staleCount);
@@ -441,14 +451,24 @@ function toLine(
   };
 }
 
-function toDebt(debt: StripDebt, prior: number | undefined): FinanceDebtLine {
+function debtAsOfDate(debt: StripDebt): string | null {
+  const value = debt.as_of?.trim() ?? '';
+  return value.length > 0 ? value : null;
+}
+
+function toDebt(debt: StripDebt, prior: number | undefined, today: string): FinanceDebtLine {
   const balance = money(debt.balance);
+  const asOf = debtAsOfDate(debt);
+  const stale = asOf != null && staleDayCount(asOf, today) != null;
+  const day = asOf ? formatAsOfDay(asOf) : null;
   return {
     id: debt.id,
     name: debt.name,
     lender: debt.lender,
     balance,
     changeCad: debtOwedChangeCad(balance, prior),
+    asOfLabel: asOf ? formatBalanceAsOf(asOf, today, null) : null,
+    staleLabel: stale && day ? `Stale · last updated ${day}` : null,
   };
 }
 
@@ -475,7 +495,7 @@ function accountCard(
 ): FinanceCardModel | null {
   if (accounts.length === 0) return null;
   const lines = accounts.map((account) => toLine(account, current.get(account.id), prior.get(account.id), today));
-  const debtLines = debts.map((debt) => toDebt(debt, debtPrior.get(debt.id))).sort((a, b) => a.name.localeCompare(b.name));
+  const debtLines = debts.map((debt) => toDebt(debt, debtPrior.get(debt.id), today)).sort((a, b) => a.name.localeCompare(b.name));
   return {
     id: def.id,
     title: def.title,
@@ -508,10 +528,12 @@ export function buildFinanceOverview(input: {
   const activeDebts = input.debts.filter((debt) => isActiveStatus(debt.status) && inView(debt.entity, input.view));
 
   const lines = activeAccounts.map((account) => toLine(account, current.get(account.id), prior.get(account.id), input.today));
+  const activeDebtLines = activeDebts.map((debt) => toDebt(debt, debtPrior.get(debt.id), input.today));
   const totalCad = sumAccounts(lines);
   const totalChangeCad = sumChanges(lines.map((line) => line.changeCad));
-  const owingCad = sumDebts(activeDebts.map((debt) => toDebt(debt, debtPrior.get(debt.id))));
-  const staleCount = lines.filter((line) => line.staleLabel != null).length;
+  const owingCad = sumDebts(activeDebtLines);
+  const staleCount = lines.filter((line) => line.staleLabel != null).length
+    + activeDebtLines.filter((line) => line.staleLabel != null).length;
 
   let latestFeedAt: string | null = null;
   let latestFeedMs = Number.NEGATIVE_INFINITY;
@@ -568,7 +590,7 @@ export function buildFinanceOverview(input: {
   }
   if (input.view !== 'business') {
     const personalDebts = (debtsByGroup.get('personal') ?? [])
-      .map((debt) => toDebt(debt, debtPrior.get(debt.id)))
+      .map((debt) => toDebt(debt, debtPrior.get(debt.id), input.today))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (personalDebts.length > 0) {
       sections.push({

@@ -39,6 +39,8 @@ export type StripDebt = {
   balance: unknown;
   entity: string | null;
   status: string | null;
+  /** Calendar day on the debt. Optional so readers that do not select it still type-check. */
+  as_of?: string | null;
 };
 
 export type LatestBalance = {
