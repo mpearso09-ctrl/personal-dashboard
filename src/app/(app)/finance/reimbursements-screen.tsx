@@ -7,7 +7,7 @@ import { Check, Loader2 } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { useHousehold } from '@/components/household-provider';
 import { ReimbursementForm } from './reimbursement-form';
-import { formatMonthTitle, halifaxMonthStart, halifaxToday, isActiveStatus, money } from '@/lib/budget';
+import { formatMonthTitle, halifaxToday, isActiveStatus, money } from '@/lib/budget';
 import {
   ENTITY_LABELS,
   PAYER_LABELS,
@@ -24,6 +24,7 @@ import {
   type ReimbursementSourceRow,
 } from '@/lib/reimbursements';
 import { createClient } from '@/lib/supabase-browser';
+import { useRefreshOnReturn } from '@/lib/use-refresh-on-return';
 import { cn, formatCurrencyDecimal, formatDate } from '@/lib/utils';
 
 type ChargeRow = {
@@ -60,6 +61,8 @@ export function ReimbursementsScreen() {
   const searchParams = useSearchParams();
   const showEarlier = wantsEarlierMonths(searchParams.get('show'));
   const [items, setItems] = useState<ReimbursementListItem[]>([]);
+  // Halifax day this list was loaded for. The month bucket follows it, and both update with the rows.
+  const [today, setToday] = useState(() => halifaxToday());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,8 +71,7 @@ export function ReimbursementsScreen() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  const month = halifaxMonthStart();
-  const today = halifaxToday();
+  const month = `${today.slice(0, 7)}-01`;
 
   const load = useCallback(async (generation: number, quiet = false): Promise<boolean> => {
     if (!householdId) {
@@ -124,6 +126,8 @@ export function ReimbursementsScreen() {
     }
 
     if (!current()) return false;
+    setToday(halifaxToday());
+    setError(null);
     setItems(page.data.map((row) => toReimbursementListItem(
       row,
       chargeLabel(row.linked_transaction_id ? charges.get(row.linked_transaction_id) : undefined),
@@ -144,6 +148,12 @@ export function ReimbursementsScreen() {
       cancelled = true;
     };
   }, [load]);
+
+  const refreshQuietly = useCallback(() => {
+    const generation = ++requestId.current;
+    void load(generation, true);
+  }, [load]);
+  useRefreshOnReturn(refreshQuietly);
 
   const view = useMemo(() => buildReimbursementView(items, month), [items, month]);
   const editorRows = [
