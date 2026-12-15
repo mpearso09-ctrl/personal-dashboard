@@ -25,6 +25,7 @@ import {
 import { buildBudgetStory, type BudgetStoryInput, type StoryAccount, type StoryBalance, type StoryBill, type StoryCategory, type StoryCharge, type StoryDebt, type StoryGoal, type StoryMonthRow, type StoryReimbursement, type StorySnapshot, type StoryTxn } from '@/lib/budget-story';
 import type { CuratedNetWorthEntry } from '@/lib/budget';
 import { parseBudgetEntity, parseBudgetMonth } from '@/lib/finance-accounts';
+import { useRefreshOnReturn } from '@/lib/use-refresh-on-return';
 import { cn } from '@/lib/utils';
 import { BudgetStoryView } from './story';
 
@@ -59,8 +60,9 @@ export function BudgetScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<Omit<BudgetStoryInput, 'month' | 'today' | 'entity' | 'showDividends' | 'viewerId'> | null>(null);
+  // Halifax day this story was loaded for. It updates with the payload, so pace stays on that day during a quiet refresh.
+  const [today, setToday] = useState(() => halifaxToday());
 
-  const today = halifaxToday();
   const requestId = useRef(0);
 
   function writeQuery(next: { month?: string; entity?: EntityFilter }) {
@@ -182,6 +184,8 @@ export function BudgetScreen() {
     });
 
     if (!current()) return false;
+    setToday(halifaxToday());
+    setError(null);
     setPayload({
       categories: (catRes.data ?? []) as StoryCategory[],
       months: (monthRes.data ?? []) as StoryMonthRow[],
@@ -212,6 +216,12 @@ export function BudgetScreen() {
       cancelled = true;
     };
   }, [load]);
+
+  const refreshQuietly = useCallback(() => {
+    const generation = ++requestId.current;
+    void load(generation, true);
+  }, [load]);
+  useRefreshOnReturn(refreshQuietly);
 
   const story = useMemo(() => {
     if (!payload) return null;

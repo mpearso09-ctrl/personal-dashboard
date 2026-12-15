@@ -29,6 +29,7 @@ import {
 } from '@/lib/finance-accounts';
 import { halifaxToday } from '@/lib/budget';
 import { createClient } from '@/lib/supabase-browser';
+import { useRefreshOnReturn } from '@/lib/use-refresh-on-return';
 import { cn, formatCurrencyDecimal } from '@/lib/utils';
 
 type AccountQueryRow = {
@@ -84,6 +85,8 @@ export function AccountsScreen() {
   const [debts, setDebts] = useState<StripDebt[]>([]);
   const [balances, setBalances] = useState<FinanceBalanceRow[]>([]);
   const [debtSnapshots, setDebtSnapshots] = useState<FinanceDebtSnapshot[]>([]);
+  // Halifax day these rows were loaded for. It updates with them, so the daily change stays on that day during a quiet refresh.
+  const [today, setToday] = useState(() => halifaxToday());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -102,14 +105,14 @@ export function AccountsScreen() {
     setFieldError(null);
   }
 
-  const load = useCallback(async (generation: number) => {
+  const load = useCallback(async (generation: number, quiet = false) => {
     if (!householdId) {
       if (!householdLoading) setLoading(false);
       return;
     }
     const current = () => requestId.current === generation;
-    setLoading(true);
-    setError(null);
+    if (!quiet) setLoading(true);
+    if (!quiet) setError(null);
     const supabase = createClient();
     const [accountRes, debtRes] = await Promise.all([
       supabase
@@ -125,7 +128,7 @@ export function AccountsScreen() {
     ]);
     if (!current()) return;
     if (accountRes.error || debtRes.error) {
-      setError('Account balances are not available yet.');
+      if (!quiet) setError('Account balances are not available yet.');
       setLoading(false);
       return;
     }
@@ -192,7 +195,7 @@ export function AccountsScreen() {
         if (!current()) return;
       }
       if (pages.some((page) => page.error)) {
-        setError('Account balances are not available yet.');
+        if (!quiet) setError('Account balances are not available yet.');
         setLoading(false);
         return;
       }
@@ -234,6 +237,8 @@ export function AccountsScreen() {
     }
 
     if (!current()) return;
+    setToday(balanceDay);
+    setError(null);
     setAccounts(nextAccounts);
     setDebts(nextDebts);
     setBalances(nextBalances);
@@ -254,7 +259,12 @@ export function AccountsScreen() {
     };
   }, [load]);
 
-  const today = halifaxToday();
+  const refreshQuietly = useCallback(() => {
+    const generation = ++requestId.current;
+    void load(generation, true);
+  }, [load]);
+  useRefreshOnReturn(refreshQuietly);
+
   const overview = useMemo(
     () => buildFinanceOverview({ view, today, accounts, balances, debts, debtSnapshots }),
     [view, today, accounts, balances, debts, debtSnapshots],
