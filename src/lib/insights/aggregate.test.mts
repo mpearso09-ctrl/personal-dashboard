@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateDay, aggregateWeek, compareWeeks, estimateMinutes, savedMinutes } from './aggregate.ts';
+import { aggregateDay, aggregateWeek, averageKpis, compareWeeks, dailyKpis, estimateMinutes, savedMinutes } from './aggregate.ts';
 import type { InsightsActivity, InsightsDayStatus } from './types.ts';
 
 function activity(partial: Partial<InsightsActivity> & Pick<InsightsActivity, 'id' | 'kind' | 'summary'>): InsightsActivity {
@@ -18,6 +18,7 @@ function activity(partial: Partial<InsightsActivity> & Pick<InsightsActivity, 'i
     mike_minutes: 0,
     estimated_manual_minutes: null,
     task_type: null,
+    prompt_count: null,
     review_status: 'reviewed',
     created_at: '2026-12-29T07:00:00.000Z',
     updated_at: '2026-12-29T07:00:00.000Z',
@@ -196,4 +197,26 @@ test('saved minutes per activity match the day total', () => {
   ];
   assert.deepEqual(rows.map((row) => savedMinutes(row, estimates)), [50, 0, 0, 0, 0]);
   assert.equal(aggregateDay(rows[0].activity_date, rows, null, estimates).timeSavedMinutes, 50);
+});
+
+test('daily KPIs count prompts and tasks, and average only recorded days', () => {
+  const rows = [
+    activity({ id: 'a', kind: 'ai_assisted', summary: 'Report', mike_minutes: 10, estimated_manual_minutes: 60, prompt_count: 5 }),
+    activity({ id: 'b', kind: 'ai_assisted', summary: 'Open', completed: false, mike_minutes: 4, estimated_manual_minutes: 30 }),
+    activity({ id: 'c', kind: 'automated', summary: 'Briefing', estimated_manual_minutes: 40 }),
+    activity({ id: 'd', kind: 'human', summary: 'Meeting', mike_minutes: 60 }),
+    activity({ id: 'e', kind: 'ai_assisted', summary: 'Earlier', activity_date: '2026-12-26', mike_minutes: 20, estimated_manual_minutes: 40, prompt_count: 9 }),
+    activity({ id: 'f', kind: 'ai_assisted', summary: 'Too old', activity_date: '2026-12-21', mike_minutes: 1, estimated_manual_minutes: 999, prompt_count: 99 }),
+  ];
+  const day = dailyKpis('2026-12-28', rows, estimates);
+  assert.deepEqual(day, {
+    prompts: 5, tasksWithPrompts: 1, promptedTasks: 2, tasks: 3, completed: 2, automated: 1,
+    involvementMinutes: 10, manualMinutes: 60, savedMinutes: 50, multiplier: 6,
+  });
+  const average = averageKpis('2026-12-28', rows, estimates);
+  assert.equal(average.days, 2);
+  assert.equal(average.kpis.prompts, 7);
+  assert.equal(average.kpis.tasks, 2);
+  assert.equal(average.kpis.multiplier, 100 / 30);
+  assert.equal(dailyKpis('2026-12-27', rows, estimates).prompts, null);
 });

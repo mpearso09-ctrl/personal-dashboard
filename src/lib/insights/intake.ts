@@ -24,6 +24,7 @@ export type IntakeActivity = {
   mike_minutes: number;
   estimated_manual_minutes: number | null;
   task_type: string | null;
+  prompt_count: number | null;
 };
 
 export type IntakePayload = {
@@ -144,6 +145,9 @@ export function validateIntakePayload(parsed: unknown): IntakeValidation {
       task_type: typeof row.task_type === 'string' && row.task_type.trim()
         ? row.task_type.trim().slice(0, 80)
         : null,
+      prompt_count: row.prompt_count == null || !Number.isFinite(Number(row.prompt_count))
+        ? null
+        : asInt(row.prompt_count, 0, 5000),
     });
   }
 

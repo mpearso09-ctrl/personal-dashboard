@@ -43,6 +43,7 @@ import type {
   InsightsRule,
   InsightsTaskEstimate,
 } from '@/lib/insights/types';
+import { DailyKpiCard } from './daily-kpis';
 import { latestProcessedDay, loadInsightsRange } from './load';
 
 function deltaLabel(value: number, suffix = ''): string {
@@ -291,6 +292,10 @@ export function InsightsScreen() {
         </div>
       </Card>
 
+      {view === 'day' && date && (
+        <DailyKpiCard date={date} isToday={date === getToday()} activities={activities} estimates={estimateLookup} />
+      )}
+
       {metrics && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -454,6 +459,19 @@ export function InsightsScreen() {
                       onBlur={(event) => patchActivity(row.id, { estimated_manual_minutes: event.target.value === '' ? null : Math.max(0, Number(event.target.value) || 0) })}
                     />
                   </label>
+                  {row.kind === 'ai_assisted' && (
+                    <label className="text-xs text-zinc-500">
+                      Prompts
+                      <input
+                        type="number"
+                        min={0}
+                        max={5000}
+                        className="mt-1 w-full bg-zinc-800 text-sm text-white rounded-lg px-2 py-2"
+                        defaultValue={row.prompt_count ?? ''}
+                        onBlur={(event) => patchActivity(row.id, { prompt_count: event.target.value === '' ? null : Math.min(5000, Math.max(0, Math.round(Number(event.target.value)) || 0)) })}
+                      />
+                    </label>
+                  )}
                 </div>
               </div>
             ))}

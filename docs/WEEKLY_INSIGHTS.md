@@ -178,6 +178,7 @@ Content-Type: application/json
       "kind": "ai_assisted",
       "completed": true,
       "mike_minutes": 8,
+      "prompt_count": 4,
       "estimated_manual_minutes": 15,
       "task_type": "draft_email"
     }
@@ -213,6 +214,8 @@ select public.insights_ingest(
 ```
 
 ChatGPT / OpenAI should use the HTTP intake. A separate MCP server is not warranted: scheduled ChatGPT tasks and custom actions can POST JSON with a bearer key, and Claude already has SQL.
+
+`prompt_count` is the number of messages Mike sent on the task. Leave it out when it isn't known; don't guess it. Send one activity per distinct task.
 
 ## Metrics
 

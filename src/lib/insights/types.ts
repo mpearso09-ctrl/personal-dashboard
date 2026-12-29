@@ -23,6 +23,7 @@ export type InsightsActivity = {
   mike_minutes: number;
   estimated_manual_minutes: number | null;
   task_type: string | null;
+  prompt_count: number | null;
   review_status: 'pending' | 'reviewed';
   created_at: string;
   updated_at: string;
@@ -120,6 +121,20 @@ export type PeriodMetrics = {
   automatedCount: number;
   automatedEstimatedMinutes: number;
   automatedMikeMinutes: number;
+};
+
+export type DailyKpis = {
+  /** Null when no task that day came with a prompt count. */
+  prompts: number | null;
+  tasksWithPrompts: number;
+  promptedTasks: number;
+  tasks: number;
+  completed: number;
+  automated: number;
+  involvementMinutes: number;
+  manualMinutes: number;
+  savedMinutes: number;
+  multiplier: number | null;
 };
 
 export type DayMetrics = PeriodMetrics & {

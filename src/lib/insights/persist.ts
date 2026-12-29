@@ -36,6 +36,8 @@ export async function persistIntake(
       mike_minutes: activity.mike_minutes,
       estimated_manual_minutes: activity.estimated_manual_minutes,
       task_type: activity.task_type,
+      // Leave a stored count alone when a later report omits it.
+      ...(activity.prompt_count == null ? {} : { prompt_count: activity.prompt_count }),
       review_status: 'pending',
       removed_at: null,
       removed_reason: null,

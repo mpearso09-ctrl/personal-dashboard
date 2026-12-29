@@ -40,3 +40,15 @@ test('a key bound to Claude cannot submit as OpenAI', () => {
   assert.equal(sourceAllowedForKey('claude', 'claude'), true);
   assert.equal(sourceAllowedForKey('openai', undefined), true);
 });
+
+test('prompt_count is kept when sent and null when missing', () => {
+  const parsed = validateIntakePayload({
+    report_date: '2026-12-29',
+    activities: [
+      { external_id: 'a', summary: 'With', prompt_count: 12 },
+      { external_id: 'b', summary: 'Without' },
+    ],
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.deepEqual(parsed.payload.activities.map((row) => row.prompt_count), [12, null]);
+});

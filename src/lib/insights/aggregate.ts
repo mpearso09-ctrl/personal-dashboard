@@ -9,6 +9,7 @@ import {
 } from './constants.ts';
 import { effectiveCategory } from './category.ts';
 import type {
+  DailyKpis,
   DayMetrics,
   InsightsActivity,
   InsightsDayStatus,
@@ -76,6 +77,59 @@ export function savedMinutes(
   if (!activity.completed || activity.kind !== 'ai_assisted') return 0;
   if (effectiveCategory(activity) === 'leisure_curiosity') return 0;
   return Math.max(0, estimateMinutes(activity, estimates) - activity.mike_minutes);
+}
+
+/**
+ * Task counts cover every AI task. Involvement, manual equivalent and saved
+ * cover the same set, completed AI-assisted work outside leisure, so they compare.
+ */
+export function dailyKpis(date: string, activities: InsightsActivity[], estimates: Record<string, number>): DailyKpis {
+  const rows = activities.filter((row) => !row.removed_at && row.activity_date === date && row.kind !== 'human');
+  const prompted = rows.filter((row) => row.kind === 'ai_assisted');
+  const counted = prompted.filter((row) => row.prompt_count != null);
+  const measured = prompted.filter((row) => row.completed && effectiveCategory(row) !== 'leisure_curiosity');
+  const sum = (list: InsightsActivity[], pick: (row: InsightsActivity) => number) => list.reduce((total, row) => total + pick(row), 0);
+  const involvementMinutes = sum(measured, (row) => row.mike_minutes);
+  const manualMinutes = sum(measured, (row) => estimateMinutes(row, estimates));
+  return {
+    prompts: counted.length ? sum(counted, (row) => row.prompt_count ?? 0) : null,
+    tasksWithPrompts: counted.length,
+    promptedTasks: prompted.length,
+    tasks: rows.length,
+    completed: rows.filter((row) => row.completed).length,
+    automated: rows.length - prompted.length,
+    involvementMinutes,
+    manualMinutes,
+    savedMinutes: sum(measured, (row) => savedMinutes(row, estimates)),
+    multiplier: involvementMinutes > 0 ? manualMinutes / involvementMinutes : null,
+  };
+}
+
+/** Average of the 7 days ending on `date`. Days with nothing recorded are left out. */
+export function averageKpis(date: string, activities: InsightsActivity[], estimates: Record<string, number>): { days: number; kpis: DailyKpis } {
+  const recorded = new Set(activities.filter((row) => !row.removed_at).map((row) => row.activity_date));
+  const days = Array.from({ length: 7 }, (_, index) => shiftDate(date, -index))
+    .filter((day) => recorded.has(day))
+    .map((day) => dailyKpis(day, activities, estimates));
+  const mean = (list: DailyKpis[], pick: (row: DailyKpis) => number) => (list.length ? list.reduce((total, row) => total + pick(row), 0) / list.length : 0);
+  const withPrompts = days.filter((day) => day.prompts != null);
+  const involvementMinutes = mean(days, (day) => day.involvementMinutes);
+  const manualMinutes = mean(days, (day) => day.manualMinutes);
+  return {
+    days: days.length,
+    kpis: {
+      prompts: withPrompts.length ? mean(withPrompts, (day) => day.prompts ?? 0) : null,
+      tasksWithPrompts: mean(days, (day) => day.tasksWithPrompts),
+      promptedTasks: mean(days, (day) => day.promptedTasks),
+      tasks: mean(days, (day) => day.tasks),
+      completed: mean(days, (day) => day.completed),
+      automated: mean(days, (day) => day.automated),
+      involvementMinutes,
+      manualMinutes,
+      savedMinutes: mean(days, (day) => day.savedMinutes),
+      multiplier: involvementMinutes > 0 ? manualMinutes / involvementMinutes : null,
+    },
+  };
 }
 
 export function estimatesMap(rows: InsightsTaskEstimate[]): Record<string, number> {
