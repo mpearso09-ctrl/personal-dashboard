@@ -17,7 +17,9 @@ import {
   X,
   Brain,
   ListTodo,
+  Lightbulb,
 } from 'lucide-react';
+import { isInsightsOwner } from '@/lib/insights/access';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -32,6 +34,7 @@ const navItems = [
   { href: '/tasks', label: 'Tasks', icon: ListTodo },
   { href: '/fitness', label: 'Fitness', icon: Dumbbell },
   { href: '/finance', label: 'Finance', icon: Wallet },
+  { href: '/insights', label: 'Insights', icon: Lightbulb, ownerOnly: true },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -50,6 +53,7 @@ export function Sidebar() {
   }
 
   const firstName = user?.email?.split('@')[0] ?? 'User';
+  const visibleNav = navItems.filter((item) => !item.ownerOnly || isInsightsOwner(user?.id));
 
   return (
     <>
@@ -85,7 +89,7 @@ export function Sidebar() {
         </div>
 
         <nav className="flex-1 px-3 space-y-1">
-          {navItems.map((item) => {
+          {visibleNav.map((item) => {
             const active = isItemActive(pathname, item.href);
             return (
               <Link
@@ -127,7 +131,7 @@ export function Sidebar() {
       {/* Mobile bottom tabs */}
       <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-zinc-900/95 backdrop-blur border-t border-zinc-800">
         <div className="flex justify-between overflow-x-auto py-2 px-1" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
-          {navItems.map((item) => {
+          {visibleNav.map((item) => {
             const active = isItemActive(pathname, item.href);
             return (
               <Link

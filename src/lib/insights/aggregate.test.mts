@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { aggregateDay, aggregateWeek, compareWeeks, estimateMinutes } from './aggregate.ts';
+import type { InsightsActivity, InsightsDayStatus } from './types.ts';
+
+function activity(partial: Partial<InsightsActivity> & Pick<InsightsActivity, 'id' | 'kind' | 'summary'>): InsightsActivity {
+  return {
+    user_id: 'ef7d8079-ded2-486a-b0c8-d0812f890c07',
+    source: 'grok',
+    external_id: partial.id,
+    activity_date: '2026-12-28',
+    started_at: null,
+    ended_at: null,
+    domain: 'work',
+    category: 'business_operations',
+    suggested_category: null,
+    completed: true,
+    mike_minutes: 0,
+    estimated_manual_minutes: null,
+    task_type: null,
+    review_status: 'reviewed',
+    created_at: '2026-12-29T07:00:00.000Z',
+    updated_at: '2026-12-29T07:00:00.000Z',
+    removed_at: null,
+    removed_reason: null,
+    ...partial,
+  };
+}
+
+const estimates = { draft_email: 15, find_email: 10, other: 20 };
+
+test('overlapping Mike minutes count once and AI wins over calendar', () => {
+  const metrics = aggregateDay(
+    '2026-12-28',
+    [
+      activity({
+        id: 'cal',
+        kind: 'human',
+        summary: 'Calendar block',
+        source: 'calendar',
+        started_at: '2026-12-28T13:00:00.000Z',
+        ended_at: '2026-12-28T14:00:00.000Z',
+        mike_minutes: 60,
+        category: 'management_people',
+      }),
+      activity({
+        id: 'ai',
+        kind: 'ai_assisted',
+        summary: 'Drafted a note',
+        source: 'claude',
+        started_at: '2026-12-28T13:15:00.000Z',
+        ended_at: '2026-12-28T13:45:00.000Z',
+        mike_minutes: 30,
+        estimated_manual_minutes: 15,
+        task_type: 'draft_email',
+        category: 'customers_sales_marketing',
+      }),
+    ],
+    {
+      id: 's',
+      user_id: 'ef7d8079-ded2-486a-b0c8-d0812f890c07',
+      status_date: '2026-12-28',
+      sources: { grok: 'arrived', claude: 'arrived', openai: 'missing', google_calendar: 'arrived', nextcloud: 'arrived' },
+      sleep_minutes: 480,
+      processed_at: '2026-12-29T07:00:00.000Z',
+      notes: null,
+      removed_at: null,
+    },
+    estimates,
+  );
+
+  // 9:00-10:00 Halifax is 13:00-14:00 UTC in winter (AST, UTC-4).
+  assert.equal(metrics.recordedMinutes, 60);
+  assert.equal(metrics.aiMinutes, 30);
+  assert.equal(metrics.byCategory.customers_sales_marketing, 30);
+  assert.equal(metrics.byCategory.management_people, 30);
+  assert.equal(metrics.aiByTool.claude, 30);
+  assert.equal(metrics.missingSources.includes('openai'), true);
+});
+
+test('leisure saves nothing and automated work is separate', () => {
+  const metrics = aggregateDay(
+    '2026-12-28',
+    [
+      activity({
+        id: 'fun',
+        kind: 'ai_assisted',
+        summary: 'Looked up a hobby',
+        mike_minutes: 10,
+        estimated_manual_minutes: 40,
+        category: 'leisure_curiosity',
+        domain: 'personal',
+      }),
+      activity({
+        id: 'bg',
+        kind: 'automated',
+        summary: 'Overnight digest',
+        mike_minutes: 0,
+        estimated_manual_minutes: 25,
+        source: 'grok',
+      }),
+    ],
+    null,
+    estimates,
+  );
+  assert.equal(metrics.timeSavedMinutes, 0);
+  assert.equal(metrics.aiWorkMinutes, 65);
+  assert.equal(metrics.automatedCount, 1);
+  assert.equal(metrics.automatedEstimatedMinutes, 25);
+  assert.equal(metrics.recordedMinutes, 10);
+});
+
+test('pending suggested categories still count, and removed rows do not', () => {
+  const metrics = aggregateDay(
+    '2026-12-28',
+    [
+      activity({
+        id: 'pending',
+        kind: 'ai_assisted',
+        summary: 'Filed a receipt',
+        category: 'uncategorized',
+        suggested_category: 'money_legal',
+        mike_minutes: 8,
+        estimated_manual_minutes: 15,
+        review_status: 'pending',
+        source: 'openai',
+      }),
+      activity({
+        id: 'gone',
+        kind: 'human',
+        summary: 'Removed',
+        mike_minutes: 50,
+        removed_at: '2026-12-29T08:00:00.000Z',
+      }),
+    ],
+    null,
+    estimates,
+  );
+  assert.equal(metrics.recordedMinutes, 8);
+  assert.equal(metrics.byCategory.money_legal, 8);
+});
+
+test('unrecorded time uses waking minutes after sleep', () => {
+  const status: InsightsDayStatus = {
+    id: 's',
+    user_id: 'x',
+    status_date: '2026-12-28',
+    sources: {},
+    sleep_minutes: 420,
+    processed_at: null,
+    notes: null,
+    removed_at: null,
+  };
+  const metrics = aggregateDay(
+    '2026-12-28',
+    [activity({ id: 'a', kind: 'human', summary: 'Work', mike_minutes: 60 })],
+    status,
+    estimates,
+  );
+  assert.equal(metrics.wakingMinutes, 1020);
+  assert.equal(metrics.unrecordedMinutes, 960);
+});
+
+test('week totals add days and compare with the previous week', () => {
+  const week = aggregateWeek(
+    '2026-12-21',
+    [
+      activity({ id: 'mon', kind: 'human', summary: 'Monday', activity_date: '2026-12-21', mike_minutes: 30 }),
+      activity({ id: 'tue', kind: 'ai_assisted', summary: 'Tuesday', activity_date: '2026-12-22', mike_minutes: 10, estimated_manual_minutes: 40 }),
+    ],
+    [],
+    estimates,
+    '2026-12-22',
+  );
+  assert.equal(week.days.length, 2);
+  assert.equal(week.recordedMinutes, 40);
+  assert.equal(week.timeSavedMinutes, 30);
+
+  const previous = aggregateWeek('2026-12-14', [], [], estimates);
+  const delta = compareWeeks(week, previous);
+  assert.equal(delta.recordedMinutes, 40);
+});
+
+test('task estimates fall back to the type default', () => {
+  assert.equal(estimateMinutes({ estimated_manual_minutes: null, task_type: 'find_email' }, estimates), 10);
+  assert.equal(estimateMinutes({ estimated_manual_minutes: 12, task_type: 'find_email' }, estimates), 12);
+});

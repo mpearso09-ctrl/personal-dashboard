@@ -2,7 +2,7 @@
 // Strategy: Cache-first for static assets, Network-first for pages,
 // bypass for Supabase API.
 
-const CACHE_NAME = 'pd-shell-v1';
+const CACHE_NAME = 'pd-shell-v2';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE = [OFFLINE_URL];
@@ -39,6 +39,11 @@ self.addEventListener('fetch', (event) => {
     url.hostname.includes('supabase.io') ||
     !url.protocol.startsWith('http')
   ) return;
+
+  // Weekly insights is private. Do not cache the pages or APIs.
+  if (url.pathname === '/insights' || url.pathname.startsWith('/insights/') || url.pathname.startsWith('/api/insights')) {
+    return;
+  }
 
   // ── Cache-first: hashed static assets (immutable) ──────────────────────────
   if (

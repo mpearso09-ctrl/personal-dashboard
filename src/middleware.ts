@@ -39,7 +39,9 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith('/api/cron') ||
     pathname === '/api/google-health/callback' ||
     // Personal Grok bots authenticate with their own bearer key inside the route.
-    pathname === '/api/coach/bot';
+    pathname === '/api/coach/bot' ||
+    // Claude and OpenAI submit daily insights with their own hashed intake keys.
+    pathname === '/api/insights/ingest';
 
   if (!user && !isPublic) {
     const url = request.nextUrl.clone();
