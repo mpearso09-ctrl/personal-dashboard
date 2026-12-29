@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateDay, aggregateWeek, compareWeeks, estimateMinutes } from './aggregate.ts';
+import { aggregateDay, aggregateWeek, compareWeeks, estimateMinutes, savedMinutes } from './aggregate.ts';
 import type { InsightsActivity, InsightsDayStatus } from './types.ts';
 
 function activity(partial: Partial<InsightsActivity> & Pick<InsightsActivity, 'id' | 'kind' | 'summary'>): InsightsActivity {
@@ -184,4 +184,16 @@ test('week totals add days and compare with the previous week', () => {
 test('task estimates fall back to the type default', () => {
   assert.equal(estimateMinutes({ estimated_manual_minutes: null, task_type: 'find_email' }, estimates), 10);
   assert.equal(estimateMinutes({ estimated_manual_minutes: 12, task_type: 'find_email' }, estimates), 12);
+});
+
+test('saved minutes per activity match the day total', () => {
+  const rows = [
+    activity({ id: 'a', kind: 'ai_assisted', summary: 'Report', mike_minutes: 10, estimated_manual_minutes: 60 }),
+    activity({ id: 'b', kind: 'ai_assisted', summary: 'Slow', mike_minutes: 30, estimated_manual_minutes: 20 }),
+    activity({ id: 'c', kind: 'ai_assisted', summary: 'Open', completed: false, mike_minutes: 5, estimated_manual_minutes: 60 }),
+    activity({ id: 'd', kind: 'ai_assisted', summary: 'Trivia', category: 'leisure_curiosity', mike_minutes: 2, estimated_manual_minutes: 30 }),
+    activity({ id: 'e', kind: 'automated', summary: 'Briefing', mike_minutes: 0, estimated_manual_minutes: 40 }),
+  ];
+  assert.deepEqual(rows.map((row) => savedMinutes(row, estimates)), [50, 0, 0, 0, 0]);
+  assert.equal(aggregateDay(rows[0].activity_date, rows, null, estimates).timeSavedMinutes, 50);
 });

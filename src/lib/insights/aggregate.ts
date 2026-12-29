@@ -68,6 +68,16 @@ export function estimateMinutes(
   return estimates.other ?? 0;
 }
 
+/** Minutes saved by one activity. Only completed AI-assisted work outside leisure saves time. */
+export function savedMinutes(
+  activity: Pick<InsightsActivity, 'kind' | 'completed' | 'category' | 'suggested_category' | 'mike_minutes' | 'estimated_manual_minutes' | 'task_type'>,
+  estimates: Record<string, number>,
+): number {
+  if (!activity.completed || activity.kind !== 'ai_assisted') return 0;
+  if (effectiveCategory(activity) === 'leisure_curiosity') return 0;
+  return Math.max(0, estimateMinutes(activity, estimates) - activity.mike_minutes);
+}
+
 export function estimatesMap(rows: InsightsTaskEstimate[]): Record<string, number> {
   const map: Record<string, number> = {};
   for (const row of rows) {
@@ -177,9 +187,7 @@ export function aggregateDay(
     // work is reported separately. Leisure & curiosity saves nothing.
     if (activity.completed && activity.kind === 'ai_assisted') {
       metrics.mikeMinutesOnAi += activity.mike_minutes;
-      if (category !== 'leisure_curiosity') {
-        metrics.timeSavedMinutes += Math.max(0, estimate - activity.mike_minutes);
-      }
+      metrics.timeSavedMinutes += savedMinutes(activity, estimates);
     }
 
     if (activity.kind === 'automated') continue;
@@ -315,7 +323,7 @@ export function missingSourceLabels(sources: InsightsDaySource[]): string[] {
   const labels: Record<InsightsDaySource, string> = {
     grok: 'Grok',
     claude: 'Claude',
-    openai: 'OpenAI',
+    openai: 'ChatGPT',
     google_calendar: 'Google Calendar',
     nextcloud: 'Nextcloud calendar',
   };

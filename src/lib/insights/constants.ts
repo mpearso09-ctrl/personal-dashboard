@@ -13,6 +13,19 @@ export const INSIGHTS_SOURCES = [
 
 export type InsightsSource = (typeof INSIGHTS_SOURCES)[number];
 
+export const SOURCE_LABELS: Record<InsightsSource, string> = {
+  grok: 'Grok',
+  claude: 'Claude',
+  openai: 'ChatGPT',
+  calendar: 'Google Calendar',
+  nextcloud: 'Nextcloud calendar',
+  manual: 'Added by hand',
+};
+
+export function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source as InsightsSource] ?? source;
+}
+
 export const INSIGHTS_INTAKE_SOURCES = ['claude', 'openai'] as const;
 export type InsightsIntakeSource = (typeof INSIGHTS_INTAKE_SOURCES)[number];
 

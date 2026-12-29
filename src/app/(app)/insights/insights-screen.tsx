@@ -22,12 +22,14 @@ import {
   formatMinutes,
   formatShare,
   missingSourceLabels,
+  savedMinutes,
 } from '@/lib/insights/aggregate';
 import {
   ASSUMPTIONS,
   CATEGORY_LABELS,
   INSIGHTS_CATEGORIES,
   KIND_LABELS,
+  sourceLabel,
   type InsightsCategory,
   type InsightsKind,
 } from '@/lib/insights/constants';
@@ -337,7 +339,7 @@ export function InsightsScreen() {
               </div>
               <div className="mt-4 text-sm text-zinc-400">
                 AI by tool: {Object.entries(metrics.aiByTool).length
-                  ? Object.entries(metrics.aiByTool).map(([tool, minutes]) => `${tool} ${formatMinutes(minutes)}`).join(' · ')
+                  ? Object.entries(metrics.aiByTool).map(([tool, minutes]) => `${sourceLabel(tool)} ${formatMinutes(minutes)}`).join(' · ')
                   : 'none recorded'}
               </div>
             </Card>
@@ -387,7 +389,17 @@ export function InsightsScreen() {
                   <div>
                     <div className="text-white text-sm">{row.summary}</div>
                     <div className="text-xs text-zinc-500 mt-1">
-                      {row.source} · {KIND_LABELS[row.kind]} · {row.review_status === 'pending' ? 'awaiting review' : 'reviewed'}
+                      {KIND_LABELS[row.kind]} · {row.review_status === 'pending' ? 'awaiting review' : 'reviewed'}
+                    </div>
+                    <div className="flex flex-wrap gap-2 mt-2 text-xs">
+                      <span className="rounded px-2 py-1 bg-blue-600/20 text-blue-300">Source: {sourceLabel(row.source)}</span>
+                      {row.kind === 'ai_assisted' && (
+                        <span className="rounded px-2 py-1 bg-emerald-600/20 text-emerald-300">
+                          {row.completed
+                            ? `Est. time saved: ${formatMinutes(savedMinutes(row, estimateLookup))}`
+                            : 'Time saved counts when finished'}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <button

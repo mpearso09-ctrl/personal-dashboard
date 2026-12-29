@@ -1,4 +1,4 @@
-import { CATEGORY_LABELS, type InsightsCategory } from './constants.ts';
+import { CATEGORY_LABELS, sourceLabel, type InsightsCategory } from './constants.ts';
 import { formatMinutes, formatShare } from './aggregate.ts';
 import type { PeriodMetrics } from './types.ts';
 
@@ -40,7 +40,7 @@ export function narrativeFromAggregates(
   const tools = Object.entries(metrics.aiByTool)
     .filter(([, minutes]) => minutes > 0)
     .sort((a, b) => b[1] - a[1])
-    .map(([tool]) => tool);
+    .map(([tool]) => sourceLabel(tool));
   const toolText = tools.length ? ` Tools involved included ${tools.join(', ')}.` : '';
   const p2 = `AI was involved in about ${formatShare(metrics.aiShare)} of recorded time.${toolText} Automated background work is counted separately and is not part of Mike's own hours.`;
 
