@@ -51,6 +51,46 @@ export function narrativeFromAggregates(
   return [p1, p2, p3, p4].join('\n\n');
 }
 
+export function latestActivityStamp(
+  activities: { activity_date: string; updated_at?: string | null; created_at?: string | null; removed_at?: string | null }[],
+  periodStart: string,
+  periodEnd: string,
+): string | null {
+  let latest: string | null = null;
+  for (const row of activities) {
+    if (row.removed_at) continue;
+    if (row.activity_date < periodStart || row.activity_date > periodEnd) continue;
+    const stamp = row.updated_at || row.created_at || null;
+    if (!stamp) continue;
+    if (!latest || stamp > latest) latest = stamp;
+  }
+  return latest;
+}
+
+export function narrativeIsStale(
+  narrative: { updated_at?: string | null; created_at?: string | null } | null | undefined,
+  activities: { activity_date: string; updated_at?: string | null; created_at?: string | null; removed_at?: string | null }[],
+  periodStart: string,
+  periodEnd: string,
+): boolean {
+  if (!narrative) return false;
+  const written = narrative.updated_at || narrative.created_at;
+  if (!written) return true;
+  const latest = latestActivityStamp(activities, periodStart, periodEnd);
+  return Boolean(latest && latest > written);
+}
+
+export function usableStoredNarrative(
+  narrative: { body?: string | null; updated_at?: string | null; created_at?: string | null } | null | undefined,
+  activities: { activity_date: string; updated_at?: string | null; created_at?: string | null; removed_at?: string | null }[],
+  periodStart: string,
+  periodEnd: string,
+): string | null {
+  if (!narrative?.body?.trim()) return null;
+  if (narrativeIsStale(narrative, activities, periodStart, periodEnd)) return null;
+  return narrative.body;
+}
+
 export function shareNarrative(
   stored: string | null | undefined,
   metrics: PeriodMetrics,

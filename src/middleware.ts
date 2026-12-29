@@ -40,7 +40,7 @@ export async function middleware(request: NextRequest) {
     pathname === '/api/google-health/callback' ||
     // Personal Grok bots authenticate with their own bearer key inside the route.
     pathname === '/api/coach/bot' ||
-    // Claude and OpenAI submit daily insights with their own hashed intake keys.
+    // Claude, ChatGPT, and extra AI tools submit daily insights with their own hashed intake keys.
     pathname === '/api/insights/ingest';
 
   if (!user && !isPublic) {

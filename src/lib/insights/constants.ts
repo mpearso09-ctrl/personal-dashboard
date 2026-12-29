@@ -9,6 +9,7 @@ export const INSIGHTS_SOURCES = [
   'calendar',
   'nextcloud',
   'manual',
+  'other_ai',
 ] as const;
 
 export type InsightsSource = (typeof INSIGHTS_SOURCES)[number];
@@ -18,16 +19,42 @@ export const SOURCE_LABELS: Record<InsightsSource, string> = {
   claude: 'Claude',
   openai: 'ChatGPT',
   calendar: 'Google Calendar',
-  nextcloud: 'Nextcloud calendar',
-  manual: 'Added by hand',
+  nextcloud: 'Work calendar',
+  manual: 'Manual',
+  other_ai: 'Other AI',
 };
 
-export function sourceLabel(source: string): string {
+export function sourceLabel(source: string, toolName?: string | null): string {
+  if (source === 'other_ai') {
+    const name = toolName?.trim();
+    return name || SOURCE_LABELS.other_ai;
+  }
   return SOURCE_LABELS[source as InsightsSource] ?? source;
 }
 
-export const INSIGHTS_INTAKE_SOURCES = ['claude', 'openai'] as const;
+export function activitySourceLabel(activity: {
+  source: string;
+  tool_name?: string | null;
+}): string {
+  return sourceLabel(activity.source, activity.tool_name);
+}
+
+/** Grouping key for AI-by-tool figures. Extra tools use their short name. */
+export function aiToolKey(activity: {
+  source: string;
+  tool_name?: string | null;
+}): string {
+  if (activity.source === 'other_ai') {
+    const name = activity.tool_name?.trim();
+    return name || 'other_ai';
+  }
+  return activity.source;
+}
+
+export const INSIGHTS_INTAKE_SOURCES = ['claude', 'openai', 'other_ai'] as const;
 export type InsightsIntakeSource = (typeof INSIGHTS_INTAKE_SOURCES)[number];
+
+export const INSIGHTS_AI_SOURCES = ['grok', 'claude', 'openai', 'other_ai'] as const;
 
 export const INSIGHTS_DAY_SOURCES = [
   'grok',
@@ -79,6 +106,16 @@ export const DEFAULT_SLEEP_MINUTES = 480;
 export const INTAKE_MAX_BYTES = 131072;
 export const INTAKE_MAX_ACTIVITIES = 200;
 export const INTAKE_KEY_PREFIX = 'idk_';
+export const MAX_MIKE_MINUTES = 1440;
+export const MAX_ESTIMATED_MANUAL_MINUTES = 60000;
+export const MAX_TOOL_NAME_LENGTH = 40;
+
+export function normalizeToolName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const name = raw.trim().replace(/\s+/g, ' ');
+  if (!name || name.length > MAX_TOOL_NAME_LENGTH) return null;
+  return name;
+}
 
 export const DEFAULT_TASK_ESTIMATES: { task_type: string; label: string; manual_minutes: number }[] = [
   { task_type: 'find_email', label: 'Find an email', manual_minutes: 10 },
@@ -110,7 +147,7 @@ export const ASSUMPTIONS = [
   'Unrecorded time is waking time not covered by Mike\'s recorded activities.',
   'AI share is the portion of recorded waking time that involved AI, split by tool.',
   'Work completed by AI sums manual-minute estimates for completed AI tasks. Parallel tasks all count.',
-  'Time saved is estimated manual minutes for completed AI-assisted tasks Mike initiated, minus his own minutes on those tasks, floored at zero.',
-  'Leisure & curiosity saves nothing. Automated background work is shown separately and is not Mike\'s time.',
-  'Claude and OpenAI submissions count in totals even before the nightly review.',
+  'Time saved on each completed AI-assisted task is minutes by hand minus prompting minutes, floored at zero. The day and week totals add those same per-task figures.',
+  'Leisure & curiosity saves nothing. Tasks with no by-hand estimate and no matching task-type default also save nothing. Automated background work is shown separately and is not Mike\'s time.',
+  'Claude, ChatGPT, and extra AI tool submissions count in totals even before the nightly review.',
 ];

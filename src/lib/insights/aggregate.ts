@@ -1,14 +1,19 @@
 import { shiftDate } from '../utils.ts';
 import {
   DEFAULT_SLEEP_MINUTES,
+  INSIGHTS_AI_SOURCES,
   INSIGHTS_CATEGORIES,
   INSIGHTS_DAY_SOURCES,
   INSIGHTS_TIME_ZONE,
+  MAX_ESTIMATED_MANUAL_MINUTES,
+  aiToolKey,
+  sourceLabel,
   type InsightsCategory,
   type InsightsDaySource,
 } from './constants.ts';
 import { effectiveCategory } from './category.ts';
 import type {
+  AiToolBreakdown,
   DailyKpis,
   DayMetrics,
   InsightsActivity,
@@ -60,23 +65,99 @@ export function timeOfDayForMinute(minute: number): TimeOfDay {
   return 'evening';
 }
 
+function clampEstimate(minutes: number): number {
+  return Math.max(0, Math.min(MAX_ESTIMATED_MANUAL_MINUTES, minutes));
+}
+
 export function estimateMinutes(
   activity: Pick<InsightsActivity, 'estimated_manual_minutes' | 'task_type'>,
   estimates: Record<string, number>,
 ): number {
-  if (typeof activity.estimated_manual_minutes === 'number') return Math.max(0, activity.estimated_manual_minutes);
-  if (activity.task_type && estimates[activity.task_type] != null) return estimates[activity.task_type];
-  return estimates.other ?? 0;
+  if (typeof activity.estimated_manual_minutes === 'number') {
+    return clampEstimate(activity.estimated_manual_minutes);
+  }
+  if (activity.task_type && estimates[activity.task_type] != null) {
+    return clampEstimate(estimates[activity.task_type]);
+  }
+  return clampEstimate(estimates.other ?? 0);
 }
 
-/** Minutes saved by one activity. Only completed AI-assisted work outside leisure saves time. */
+/** True when the row has a stored by-hand estimate or a matching task-type default. */
+export function hasManualEstimate(
+  activity: Pick<InsightsActivity, 'estimated_manual_minutes' | 'task_type'>,
+  estimates: Record<string, number>,
+): boolean {
+  if (typeof activity.estimated_manual_minutes === 'number') return true;
+  return Boolean(activity.task_type && estimates[activity.task_type] != null);
+}
+
+export function byHandMinutes(
+  activity: Pick<InsightsActivity, 'estimated_manual_minutes' | 'task_type'>,
+  estimates: Record<string, number>,
+): number | null {
+  if (!hasManualEstimate(activity, estimates)) return null;
+  if (typeof activity.estimated_manual_minutes === 'number') {
+    return clampEstimate(activity.estimated_manual_minutes);
+  }
+  return clampEstimate(estimates[activity.task_type as string]);
+}
+
+/**
+ * Minutes saved by one activity.
+ * saved = by-hand estimate − prompting minutes, floored at 0.
+ * Only completed AI-assisted work outside leisure, with an estimate, saves time.
+ * The generic "other" fallback is not treated as an estimate.
+ */
 export function savedMinutes(
   activity: Pick<InsightsActivity, 'kind' | 'completed' | 'category' | 'suggested_category' | 'mike_minutes' | 'estimated_manual_minutes' | 'task_type'>,
   estimates: Record<string, number>,
 ): number {
   if (!activity.completed || activity.kind !== 'ai_assisted') return 0;
   if (effectiveCategory(activity) === 'leisure_curiosity') return 0;
-  return Math.max(0, estimateMinutes(activity, estimates) - activity.mike_minutes);
+  const byHand = byHandMinutes(activity, estimates);
+  if (byHand == null) return 0;
+  return Math.max(0, byHand - activity.mike_minutes);
+}
+
+export function activitySavingsLine(
+  activity: Pick<InsightsActivity, 'kind' | 'completed' | 'category' | 'suggested_category' | 'mike_minutes' | 'estimated_manual_minutes' | 'task_type'>,
+  estimates: Record<string, number>,
+): string | null {
+  if (activity.kind !== 'ai_assisted') return null;
+  const prompting = Math.max(0, activity.mike_minutes);
+  const byHand = byHandMinutes(activity, estimates);
+  const leisure = effectiveCategory(activity) === 'leisure_curiosity';
+  if (!activity.completed) {
+    if (byHand != null && !leisure) {
+      return `${byHand} min by hand · ${prompting} min prompting · saved when finished`;
+    }
+    return `${prompting} min prompting`;
+  }
+  if (leisure || byHand == null) return null;
+  const saved = savedMinutes(activity, estimates);
+  return `${byHand} min by hand · ${prompting} min prompting · ${saved} min saved`;
+}
+
+function emptyToolBreakdown(): AiToolBreakdown {
+  return { tasks: 0, promptingMinutes: 0, estimatedWorkMinutes: 0, timeSavedMinutes: 0 };
+}
+
+function addToolStats(
+  metrics: PeriodMetrics,
+  activity: InsightsActivity,
+  estimates: Record<string, number>,
+) {
+  if (activity.kind !== 'ai_assisted' && activity.kind !== 'automated') return;
+  if (!(INSIGHTS_AI_SOURCES as readonly string[]).includes(activity.source)) return;
+  const key = aiToolKey(activity);
+  const row = metrics.aiToolBreakdown[key] ?? emptyToolBreakdown();
+  row.tasks += 1;
+  row.promptingMinutes += activity.mike_minutes;
+  if (activity.completed) {
+    row.estimatedWorkMinutes += estimateMinutes(activity, estimates);
+  }
+  row.timeSavedMinutes += savedMinutes(activity, estimates);
+  metrics.aiToolBreakdown[key] = row;
 }
 
 /**
@@ -180,7 +261,8 @@ function addUntimed(
   metrics.byTimeOfDay.afternoon += minutes;
   if (activity.kind === 'ai_assisted') {
     metrics.aiMinutes += minutes;
-    metrics.aiByTool[activity.source] = (metrics.aiByTool[activity.source] ?? 0) + minutes;
+    const tool = aiToolKey(activity);
+    metrics.aiByTool[tool] = (metrics.aiByTool[tool] ?? 0) + minutes;
   }
 }
 
@@ -204,6 +286,7 @@ function emptyMetrics(sleepMinutes: number | null): PeriodMetrics {
     aiMinutes: 0,
     aiShare: 0,
     aiByTool: {},
+    aiToolBreakdown: {},
     aiWorkMinutes: 0,
     mikeMinutesOnAi: 0,
     timeSavedMinutes: 0,
@@ -244,6 +327,8 @@ export function aggregateDay(
       metrics.timeSavedMinutes += savedMinutes(activity, estimates);
     }
 
+    addToolStats(metrics, activity, estimates);
+
     if (activity.kind === 'automated') continue;
 
     const range = occupyRange(activity, date);
@@ -261,7 +346,7 @@ export function aggregateDay(
           category,
           domain: activity.domain,
           kind: activity.kind,
-          source: activity.source,
+          source: aiToolKey(activity),
           priority,
         };
       }
@@ -310,6 +395,14 @@ function addPeriod(into: PeriodMetrics, day: PeriodMetrics) {
   into.aiMinutes += day.aiMinutes;
   for (const [tool, minutes] of Object.entries(day.aiByTool)) {
     into.aiByTool[tool] = (into.aiByTool[tool] ?? 0) + minutes;
+  }
+  for (const [tool, row] of Object.entries(day.aiToolBreakdown)) {
+    const current = into.aiToolBreakdown[tool] ?? emptyToolBreakdown();
+    current.tasks += row.tasks;
+    current.promptingMinutes += row.promptingMinutes;
+    current.estimatedWorkMinutes += row.estimatedWorkMinutes;
+    current.timeSavedMinutes += row.timeSavedMinutes;
+    into.aiToolBreakdown[tool] = current;
   }
   into.aiWorkMinutes += day.aiWorkMinutes;
   into.mikeMinutesOnAi += day.mikeMinutesOnAi;
@@ -379,7 +472,7 @@ export function missingSourceLabels(sources: InsightsDaySource[]): string[] {
     claude: 'Claude',
     openai: 'ChatGPT',
     google_calendar: 'Google Calendar',
-    nextcloud: 'Nextcloud calendar',
+    nextcloud: 'Work calendar',
   };
-  return sources.map((source) => labels[source]);
+  return sources.map((source) => labels[source] ?? sourceLabel(source));
 }

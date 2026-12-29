@@ -9,7 +9,7 @@ import { useAuth } from '@/components/auth-provider';
 import { getToday, getWeekStart, shiftDate } from '@/lib/utils';
 import { isInsightsOwner } from '@/lib/insights/access';
 import { aggregateWeek, estimatesMap } from '@/lib/insights/aggregate';
-import { shareNarrative } from '@/lib/insights/narrative';
+import { shareNarrative, usableStoredNarrative } from '@/lib/insights/narrative';
 import { latestProcessedDay, loadInsightsRange } from '../load';
 
 export function InsightsShareScreen() {
@@ -32,10 +32,11 @@ export function InsightsShareScreen() {
         const week = requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) ? getWeekStart(requested) : getWeekStart(latest);
         const data = await loadInsightsRange(supabase, week, shiftDate(week, 6));
         const metrics = aggregateWeek(week, data.activities, data.statuses, estimatesMap(data.estimates), getToday());
-        const stored = data.narratives.find((row) => row.period_kind === 'week' && row.period_start === week)?.body;
+        const stored = data.narratives.find((row) => row.period_kind === 'week' && row.period_start === week);
+        const usable = usableStoredNarrative(stored, data.activities, week, shiftDate(week, 6));
         if (!cancelled) {
           setWeekStart(week);
-          setText(shareNarrative(stored, metrics, `For the week of ${week}`));
+          setText(shareNarrative(usable, metrics, `For the week of ${week}`));
           setReady(true);
         }
       } catch {

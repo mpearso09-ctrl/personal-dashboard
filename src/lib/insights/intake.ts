@@ -3,6 +3,9 @@ import {
   INTAKE_MAX_BYTES,
   INSIGHTS_DOMAINS,
   INSIGHTS_KINDS,
+  MAX_ESTIMATED_MANUAL_MINUTES,
+  MAX_MIKE_MINUTES,
+  normalizeToolName,
   type InsightsDomain,
   type InsightsIntakeSource,
   type InsightsKind,
@@ -25,10 +28,12 @@ export type IntakeActivity = {
   estimated_manual_minutes: number | null;
   task_type: string | null;
   prompt_count: number | null;
+  tool_name: string | null;
 };
 
 export type IntakePayload = {
   report_date: string | null;
+  tool_name: string | null;
   activities: IntakeActivity[];
 };
 
@@ -38,7 +43,7 @@ export type IntakeValidation =
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function asInt(value: unknown, fallback: number, max = 1440): number {
+function asInt(value: unknown, fallback: number, max = MAX_MIKE_MINUTES): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return Math.max(0, Math.min(max, Math.round(value)));
   }
@@ -98,6 +103,12 @@ export function validateIntakePayload(parsed: unknown): IntakeValidation {
   if (body.report_date != null && reportDate == null) {
     return { ok: false, error: 'report_date must be YYYY-MM-DD.', status: 400 };
   }
+  const payloadToolName = body.tool_name == null || body.tool_name === ''
+    ? null
+    : normalizeToolName(body.tool_name);
+  if (body.tool_name != null && body.tool_name !== '' && payloadToolName == null) {
+    return { ok: false, error: 'tool_name must be a short name.', status: 400 };
+  }
   if (!Array.isArray(body.activities)) {
     return { ok: false, error: 'activities must be an array.', status: 400 };
   }
@@ -127,6 +138,12 @@ export function validateIntakePayload(parsed: unknown): IntakeValidation {
     const category = row.category == null || row.category === ''
       ? suggested
       : normalizeCategory(row.category);
+    const activityToolName = row.tool_name == null || row.tool_name === ''
+      ? payloadToolName
+      : normalizeToolName(row.tool_name);
+    if (row.tool_name != null && row.tool_name !== '' && activityToolName == null) {
+      return { ok: false, error: 'tool_name must be a short name.', status: 400 };
+    }
     activities.push({
       external_id: externalId,
       date,
@@ -138,20 +155,21 @@ export function validateIntakePayload(parsed: unknown): IntakeValidation {
       suggested_category: suggested,
       kind: normalizeKind(row.kind),
       completed: row.completed !== false,
-      mike_minutes: asInt(row.mike_minutes, 0),
+      mike_minutes: asInt(row.mike_minutes, 0, MAX_MIKE_MINUTES),
       estimated_manual_minutes: row.estimated_manual_minutes == null
         ? null
-        : asInt(row.estimated_manual_minutes, 0),
+        : asInt(row.estimated_manual_minutes, 0, MAX_ESTIMATED_MANUAL_MINUTES),
       task_type: typeof row.task_type === 'string' && row.task_type.trim()
         ? row.task_type.trim().slice(0, 80)
         : null,
       prompt_count: row.prompt_count == null || !Number.isFinite(Number(row.prompt_count))
         ? null
         : asInt(row.prompt_count, 0, 5000),
+      tool_name: activityToolName,
     });
   }
 
-  return { ok: true, payload: { report_date: reportDate, activities } };
+  return { ok: true, payload: { report_date: reportDate, tool_name: payloadToolName, activities } };
 }
 
 export function intakeReceipt(input: {
@@ -174,4 +192,20 @@ export function intakeReceipt(input: {
 export function sourceAllowedForKey(keySource: string, requested?: unknown): boolean {
   if (requested == null || requested === '') return true;
   return requested === keySource;
+}
+
+export function toolNameAllowedForKey(
+  keySource: string,
+  keyToolName: string | null | undefined,
+  requested?: unknown,
+): boolean {
+  if (keySource !== 'other_ai') return true;
+  const expected = normalizeToolName(keyToolName);
+  if (!expected) return false;
+  if (requested == null || requested === '') return true;
+  return normalizeToolName(requested) === expected;
+}
+
+export function isIntakeSource(source: string): source is InsightsIntakeSource {
+  return source === 'claude' || source === 'openai' || source === 'other_ai';
 }

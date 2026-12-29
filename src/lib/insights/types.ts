@@ -10,6 +10,7 @@ export type InsightsActivity = {
   id: string;
   user_id: string;
   source: InsightsSource;
+  tool_name: string | null;
   external_id: string;
   activity_date: string;
   started_at: string | null;
@@ -73,7 +74,7 @@ export type InsightsDayStatus = {
   id: string;
   user_id: string;
   status_date: string;
-  sources: Partial<Record<InsightsDaySource, 'arrived' | 'missing'>>;
+  sources: Partial<Record<string, 'arrived' | 'missing'>>;
   sleep_minutes: number | null;
   processed_at: string | null;
   notes: string | null;
@@ -87,13 +88,16 @@ export type InsightsNarrative = {
   period_start: string;
   period_end: string;
   body: string;
+  created_at: string;
+  updated_at: string;
   removed_at: string | null;
 };
 
 export type InsightsIntakeKey = {
   id: string;
   user_id: string;
-  source: 'claude' | 'openai';
+  source: 'claude' | 'openai' | 'other_ai';
+  tool_name: string | null;
   key_prefix: string;
   label: string;
   created_at: string;
@@ -102,6 +106,13 @@ export type InsightsIntakeKey = {
 };
 
 export type TimeOfDay = 'morning' | 'afternoon' | 'evening';
+
+export type AiToolBreakdown = {
+  tasks: number;
+  promptingMinutes: number;
+  estimatedWorkMinutes: number;
+  timeSavedMinutes: number;
+};
 
 export type PeriodMetrics = {
   recordedMinutes: number;
@@ -115,6 +126,7 @@ export type PeriodMetrics = {
   aiMinutes: number;
   aiShare: number;
   aiByTool: Record<string, number>;
+  aiToolBreakdown: Record<string, AiToolBreakdown>;
   aiWorkMinutes: number;
   mikeMinutesOnAi: number;
   timeSavedMinutes: number;
