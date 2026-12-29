@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateDay, aggregateWeek, averageKpis, compareWeeks, dailyKpis, estimateMinutes, savedMinutes } from './aggregate.ts';
+import {
+  activitySavingsLine,
+  aggregateDay,
+  aggregateWeek,
+  averageKpis,
+  compareWeeks,
+  dailyKpis,
+  estimateMinutes,
+  missingSourceLabels,
+  savedMinutes,
+} from './aggregate.ts';
+import { activitySourceLabel, sourceLabel } from './constants.ts';
 import type { InsightsActivity, InsightsDayStatus } from './types.ts';
 
 function activity(partial: Partial<InsightsActivity> & Pick<InsightsActivity, 'id' | 'kind' | 'summary'>): InsightsActivity {
   return {
     user_id: 'ef7d8079-ded2-486a-b0c8-d0812f890c07',
     source: 'grok',
+    tool_name: null,
     external_id: partial.id,
     activity_date: '2026-12-28',
     started_at: null,
@@ -197,6 +209,84 @@ test('saved minutes per activity match the day total', () => {
   ];
   assert.deepEqual(rows.map((row) => savedMinutes(row, estimates)), [50, 0, 0, 0, 0]);
   assert.equal(aggregateDay(rows[0].activity_date, rows, null, estimates).timeSavedMinutes, 50);
+  assert.equal(activitySavingsLine(rows[0], estimates), '60 min by hand · 10 min prompting · 50 min saved');
+  assert.equal(activitySavingsLine(rows[3], estimates), null);
+});
+
+test('unestimated AI tasks save nothing and large by-hand estimates still count', () => {
+  const unestimated = activity({
+    id: 'plain',
+    kind: 'ai_assisted',
+    summary: 'Unestimated work',
+    mike_minutes: 6,
+    estimated_manual_minutes: null,
+    task_type: null,
+  });
+  const large = activity({
+    id: 'big',
+    kind: 'ai_assisted',
+    summary: 'Large project',
+    mike_minutes: 6,
+    estimated_manual_minutes: 5000,
+  });
+  assert.equal(savedMinutes(unestimated, estimates), 0);
+  assert.equal(activitySavingsLine(unestimated, estimates), null);
+  assert.equal(savedMinutes(large, estimates), 4994);
+  const metrics = aggregateDay('2026-12-28', [unestimated, large], null, estimates);
+  assert.equal(metrics.timeSavedMinutes, 4994);
+});
+
+test('AI tool breakdown counts tasks, prompting, work, and savings', () => {
+  const metrics = aggregateDay(
+    '2026-12-28',
+    [
+      activity({
+        id: 'claude-1',
+        kind: 'ai_assisted',
+        summary: 'Draft',
+        source: 'claude',
+        mike_minutes: 6,
+        estimated_manual_minutes: 60,
+      }),
+      activity({
+        id: 'gem-1',
+        kind: 'ai_assisted',
+        summary: 'Research',
+        source: 'other_ai',
+        tool_name: 'Gemini',
+        mike_minutes: 8,
+        estimated_manual_minutes: 40,
+      }),
+    ],
+    {
+      id: 's',
+      user_id: 'x',
+      status_date: '2026-12-28',
+      sources: { grok: 'arrived', claude: 'arrived', openai: 'arrived', google_calendar: 'arrived', nextcloud: 'arrived' },
+      sleep_minutes: 480,
+      processed_at: null,
+      notes: null,
+      removed_at: null,
+    },
+    estimates,
+  );
+  assert.equal(metrics.aiToolBreakdown.claude.tasks, 1);
+  assert.equal(metrics.aiToolBreakdown.claude.promptingMinutes, 6);
+  assert.equal(metrics.aiToolBreakdown.claude.estimatedWorkMinutes, 60);
+  assert.equal(metrics.aiToolBreakdown.claude.timeSavedMinutes, 54);
+  assert.equal(metrics.aiToolBreakdown.Gemini.tasks, 1);
+  assert.equal(metrics.aiToolBreakdown.Gemini.timeSavedMinutes, 32);
+  assert.equal(metrics.missingSources.includes('openai'), false);
+  assert.equal(metrics.missingSources.some((source) => String(source).includes('other')), false);
+});
+
+test('source badges use the friendly labels', () => {
+  assert.equal(sourceLabel('openai'), 'ChatGPT');
+  assert.equal(activitySourceLabel({ source: 'calendar' }), 'Google Calendar');
+  assert.equal(activitySourceLabel({ source: 'nextcloud' }), 'Work calendar');
+  assert.equal(activitySourceLabel({ source: 'manual' }), 'Manual');
+  assert.equal(activitySourceLabel({ source: 'other_ai', tool_name: 'Gemini' }), 'Gemini');
+  assert.deepEqual(missingSourceLabels(['openai', 'nextcloud']), ['ChatGPT', 'Work calendar']);
 });
 
 test('daily KPIs count prompts and tasks, and average only recorded days', () => {

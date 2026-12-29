@@ -2,9 +2,9 @@
 
 Private day and week view of where Mike's time went, how much involved AI, and estimated man-hours of work AI completed. Only Mike (`ef7d8079-ded2-486a-b0c8-d0812f890c07`) can open `/insights`.
 
-Apply `supabase/migrations/20261229_weekly_insights.sql` before using the page.
+Apply `supabase/migrations/20261229_weekly_insights.sql`, then `supabase/migrations/20261229_insights_prompt_count.sql` if it is not already applied, then `supabase/migrations/20261229_weekly_insights_improvements.sql`.
 
-The nightly job (about 3 AM America/Halifax) writes with admin SQL. Claude and OpenAI can submit a daily report through HTTP or SQL. Submitted items count in totals immediately with `review_status = 'pending'`. The nightly job can recategorize them and mark them reviewed.
+The nightly job (about 3 AM America/Halifax) writes with admin SQL. Claude, ChatGPT, and extra AI tools can submit a daily report through HTTP or SQL. Submitted items count in totals immediately with `review_status = 'pending'`. The nightly job can recategorize them and mark them reviewed.
 
 ## Nightly SQL upserts
 
@@ -54,7 +54,9 @@ on conflict (user_id, source, external_id) do update set
   updated_at = now();
 ```
 
-`source`: `grok` | `claude` | `openai` | `calendar` | `nextcloud` | `manual`  
+`source`: `grok` | `claude` | `openai` | `calendar` | `nextcloud` | `manual` | `other_ai`  
+`tool_name`: required short name when `source` is `other_ai`; otherwise null.  
+Display labels: Grok, Claude, ChatGPT (`openai`), Google Calendar, Work calendar (`nextcloud`), Manual. Extra tools show `tool_name`.
 `kind`: `human` | `ai_assisted` | `automated`  
 `category`: `management_people` | `business_operations` | `customers_sales_marketing` | `building_ai_software` | `money_legal` | `home_family_errands` | `health_fitness` | `leisure_curiosity` | `uncategorized`
 
@@ -188,7 +190,9 @@ Content-Type: application/json
 
 The response is a receipt only: `{ "ok": true, "accepted": 1, "updated": 0, "skipped": 0, "source": "claude", "report_date": "2026-12-28" }`. GET is rejected. Coach `pdk_` keys are rejected.
 
-Create keys on `/insights`. Each key is bound to Mike and one source (`claude` or `openai`). Revoke sets `revoked_at`. The plaintext key is shown once.
+Create keys on `/insights`. Each key is bound to Mike and one source (`claude`, `openai`, or `other_ai`). An `other_ai` key also stores a short `tool_name`. Revoke sets `revoked_at`. The plaintext key is shown once.
+
+Extra AI tools can keep using the same HTTP payload. Bind the key to `other_ai` and send `tool_name` if you want it in the body; the key's tool name is what gets stored.
 
 ## SQL intake (Claude)
 
@@ -213,10 +217,37 @@ select public.insights_ingest(
 );
 ```
 
-ChatGPT / OpenAI should use the HTTP intake. A separate MCP server is not warranted: scheduled ChatGPT tasks and custom actions can POST JSON with a bearer key, and Claude already has SQL.
+ChatGPT should use the HTTP intake. A separate MCP server is not warranted: scheduled ChatGPT tasks and custom actions can POST JSON with a bearer key, and Claude already has SQL.
+
+An extra AI tool can use the same SQL function:
+
+```sql
+select public.insights_ingest(
+  'other_ai',
+  '{
+    "report_date": "2026-12-28",
+    "tool_name": "Gemini",
+    "activities": [
+      {
+        "external_id": "gemini-2026-12-28-1",
+        "summary": "Compared vendors",
+        "kind": "ai_assisted",
+        "mike_minutes": 8,
+        "estimated_manual_minutes": 40
+      }
+    ]
+  }'::jsonb
+);
+```
+
+`insights_ingest(text, jsonb)` is unchanged for Claude and ChatGPT. Extra tools are optional: unused extra tools are not treated as missing sources.
 
 `prompt_count` is the number of messages Mike sent on the task. Leave it out when it isn't known; don't guess it. Send one activity per distinct task.
 
 ## Metrics
 
 All figures are estimates. Overlapping minutes of Mike's own time count once; AI-assisted time wins over calendar. Unrecorded time is waking time not covered. Leisure & curiosity saves nothing. Automated background work is shown separately.
+
+Time saved on a completed AI-assisted task is `max(0, by-hand minutes − prompting minutes)`. By-hand minutes are `estimated_manual_minutes` when set, otherwise the matching task-type default. Tasks with neither value save nothing. Day and week totals add those same per-task figures. `estimated_manual_minutes` may be up to 60000. `mike_minutes` stays capped at 1440.
+
+If a stored weekly narrative is older than any activity in that week, the share view uses the generated summary instead.

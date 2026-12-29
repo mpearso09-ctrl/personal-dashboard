@@ -6,23 +6,32 @@ export async function persistIntake(
   admin: SupabaseClient,
   source: InsightsIntakeSource,
   payload: IntakePayload,
+  toolName: string | null = null,
 ) {
   let accepted = 0;
   let updated = 0;
   const skipped = 0;
+  const boundToolName = source === 'other_ai' ? toolName : null;
 
   for (const activity of payload.activities) {
-    const { data: existing } = await admin
+    const rowToolName = source === 'other_ai'
+      ? (activity.tool_name ?? boundToolName)
+      : null;
+    let existingQuery = admin
       .from('insights_activities')
       .select('id')
       .eq('user_id', INSIGHTS_OWNER_ID)
       .eq('source', source)
-      .eq('external_id', activity.external_id)
-      .maybeSingle();
+      .eq('external_id', activity.external_id);
+    if (source === 'other_ai') {
+      existingQuery = existingQuery.eq('tool_name', rowToolName);
+    }
+    const { data: existing } = await existingQuery.maybeSingle();
 
     const row = {
       user_id: INSIGHTS_OWNER_ID,
       source,
+      tool_name: rowToolName,
       external_id: activity.external_id,
       activity_date: activity.date,
       started_at: activity.started_at,
@@ -61,9 +70,12 @@ export async function persistIntake(
       .eq('user_id', INSIGHTS_OWNER_ID)
       .eq('status_date', payload.report_date)
       .maybeSingle();
+    const arrivedKey = source === 'other_ai' && boundToolName
+      ? `other_ai:${boundToolName}`
+      : source;
     const sources = {
       ...((status?.sources as Record<string, string> | null) ?? {}),
-      [source]: 'arrived',
+      [arrivedKey]: 'arrived',
     };
     if (status?.id) {
       await admin

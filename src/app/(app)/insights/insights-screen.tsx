@@ -19,21 +19,24 @@ import {
   aggregateWeek,
   compareWeeks,
   estimatesMap,
+  activitySavingsLine,
   formatMinutes,
   formatShare,
   missingSourceLabels,
-  savedMinutes,
 } from '@/lib/insights/aggregate';
 import {
   ASSUMPTIONS,
   CATEGORY_LABELS,
   INSIGHTS_CATEGORIES,
   KIND_LABELS,
+  MAX_ESTIMATED_MANUAL_MINUTES,
+  MAX_MIKE_MINUTES,
+  activitySourceLabel,
   sourceLabel,
   type InsightsCategory,
   type InsightsKind,
 } from '@/lib/insights/constants';
-import { shareNarrative } from '@/lib/insights/narrative';
+import { shareNarrative, usableStoredNarrative } from '@/lib/insights/narrative';
 import type {
   InsightsActivity,
   InsightsDayStatus,
@@ -78,6 +81,7 @@ export function InsightsScreen() {
   const [freshKey, setFreshKey] = useState('');
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
   const [manual, setManual] = useState({ summary: '', minutes: '30', category: 'uncategorized' as InsightsCategory, domain: 'work' as 'work' | 'personal' });
+  const [extraToolName, setExtraToolName] = useState('');
 
   async function load(day: string, week: string) {
     const start = shiftDate(week, -7);
@@ -95,7 +99,7 @@ export function InsightsScreen() {
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       if (/insights_|schema cache|does not exist/i.test(message)) {
-        setSetup('Weekly insights tables are not in the database yet. Run supabase/migrations/20261229_weekly_insights.sql in the Supabase SQL editor.');
+        setSetup('Weekly insights tables are not ready yet. Run supabase/migrations/20261229_weekly_insights.sql, supabase/migrations/20261229_insights_prompt_count.sql, and supabase/migrations/20261229_weekly_insights_improvements.sql in the Supabase SQL editor.');
       } else {
         setError('Could not load weekly insights.');
       }
@@ -139,6 +143,13 @@ export function InsightsScreen() {
   const weekDelta = weekMetrics && prevWeek ? compareWeeks(weekMetrics, prevWeek) : null;
   const weekNarrative = narratives.find((row) => row.period_kind === 'week' && row.period_start === weekStart);
   const dayNarrative = narratives.find((row) => row.period_kind === 'day' && row.period_start === date);
+  const weekEnd = weekStart ? shiftDate(weekStart, 6) : '';
+  const usableWeekNarrative = weekStart
+    ? usableStoredNarrative(weekNarrative, activities, weekStart, weekEnd)
+    : null;
+  const usableDayNarrative = date
+    ? usableStoredNarrative(dayNarrative, activities, date, date)
+    : null;
   const dayActivities = activities.filter((row) => row.activity_date === date);
   const openQuestions = questions.filter((row) => !row.answered_at);
 
@@ -167,7 +178,7 @@ export function InsightsScreen() {
       category: manual.category,
       kind: 'human',
       completed: true,
-      mike_minutes: Math.max(0, Number(manual.minutes) || 0),
+      mike_minutes: Math.max(0, Math.min(MAX_MIKE_MINUTES, Number(manual.minutes) || 0)),
       review_status: 'reviewed',
     });
     setManual({ ...manual, summary: '' });
@@ -203,11 +214,11 @@ export function InsightsScreen() {
     await load(date, weekStart);
   }
 
-  async function createKey(source: 'claude' | 'openai') {
+  async function createKey(source: 'claude' | 'openai' | 'other_ai') {
     const res = await fetch('/api/insights/keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source }),
+      body: JSON.stringify(source === 'other_ai' ? { source, tool_name: extraToolName } : { source }),
     });
     const body = await res.json() as { key?: string };
     if (body.key) setFreshKey(body.key);
@@ -349,6 +360,28 @@ export function InsightsScreen() {
               </div>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader><CardTitle>AI tools this {view === 'week' ? 'week' : 'day'}</CardTitle></CardHeader>
+            {Object.keys(metrics.aiToolBreakdown).length === 0 && (
+              <p className="text-sm text-zinc-500">No AI tool tasks recorded for this {view === 'week' ? 'week' : 'day'}.</p>
+            )}
+            <div className="space-y-3">
+              {Object.entries(metrics.aiToolBreakdown)
+                .sort((a, b) => b[1].timeSavedMinutes - a[1].timeSavedMinutes || b[1].tasks - a[1].tasks)
+                .map(([tool, row]) => (
+                  <div key={tool} className="border border-zinc-800 rounded-lg p-3">
+                    <div className="text-white text-sm mb-2">{sourceLabel(tool)}</div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-sm">
+                      <div><div className="text-zinc-500">Tasks</div><div className="text-white">{row.tasks}</div></div>
+                      <div><div className="text-zinc-500">Prompting time</div><div className="text-white">{formatMinutes(row.promptingMinutes)}</div></div>
+                      <div><div className="text-zinc-500">Estimated work completed</div><div className="text-white">{formatMinutes(row.estimatedWorkMinutes)}</div></div>
+                      <div><div className="text-zinc-500">Time saved</div><div className="text-white">{formatMinutes(row.timeSavedMinutes)}</div></div>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </Card>
         </>
       )}
 
@@ -362,10 +395,16 @@ export function InsightsScreen() {
         </Card>
       )}
 
-      {(view === 'day' ? dayNarrative : weekNarrative) && (
+      {(view === 'day' ? usableDayNarrative : usableWeekNarrative) && (
         <Card>
           <CardHeader><CardTitle>Stored summary</CardTitle></CardHeader>
-          <p className="text-sm text-zinc-300 whitespace-pre-wrap">{(view === 'day' ? dayNarrative : weekNarrative)?.body}</p>
+          <p className="text-sm text-zinc-300 whitespace-pre-wrap">{view === 'day' ? usableDayNarrative : usableWeekNarrative}</p>
+        </Card>
+      )}
+
+      {view === 'week' && weekMetrics && weekNarrative && !usableWeekNarrative && (
+        <Card>
+          <p className="text-sm text-amber-300">The stored weekly summary is older than activities in this week, so the generated summary is shown instead.</p>
         </Card>
       )}
 
@@ -373,7 +412,7 @@ export function InsightsScreen() {
         <Card>
           <CardHeader><CardTitle>Shareable weekly summary</CardTitle></CardHeader>
           <p className="text-sm text-zinc-300 whitespace-pre-wrap">
-            {shareNarrative(weekNarrative?.body, weekMetrics, `For the week of ${weekStart}`)}
+            {shareNarrative(usableWeekNarrative, weekMetrics, `For the week of ${weekStart}`)}
           </p>
           <div className="flex gap-2 mt-4">
             <Link href={`/insights/share?week=${weekStart}`} className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-zinc-200 inline-flex items-center gap-2">
@@ -397,12 +436,10 @@ export function InsightsScreen() {
                       {KIND_LABELS[row.kind]} · {row.review_status === 'pending' ? 'awaiting review' : 'reviewed'}
                     </div>
                     <div className="flex flex-wrap gap-2 mt-2 text-xs">
-                      <span className="rounded px-2 py-1 bg-blue-600/20 text-blue-300">Source: {sourceLabel(row.source)}</span>
-                      {row.kind === 'ai_assisted' && (
-                        <span className="rounded px-2 py-1 bg-emerald-600/20 text-emerald-300">
-                          {row.completed
-                            ? `Est. time saved: ${formatMinutes(savedMinutes(row, estimateLookup))}`
-                            : 'Time saved counts when finished'}
+                      <span className="rounded-full px-2.5 py-1 bg-blue-600/20 text-blue-300">{activitySourceLabel(row)}</span>
+                      {row.kind === 'ai_assisted' && activitySavingsLine(row, estimateLookup) && (
+                        <span className="rounded-full px-2.5 py-1 bg-emerald-600/20 text-emerald-300">
+                          {activitySavingsLine(row, estimateLookup)}
                         </span>
                       )}
                     </div>
@@ -442,21 +479,25 @@ export function InsightsScreen() {
                     ))}
                   </select>
                   <label className="text-xs text-zinc-500">
-                    Mike minutes
+                    Your minutes
                     <input
                       type="number"
+                      min={0}
+                      max={MAX_MIKE_MINUTES}
                       className="mt-1 w-full bg-zinc-800 text-sm text-white rounded-lg px-2 py-2"
                       defaultValue={row.mike_minutes}
-                      onBlur={(event) => patchActivity(row.id, { mike_minutes: Math.max(0, Number(event.target.value) || 0) })}
+                      onBlur={(event) => patchActivity(row.id, { mike_minutes: Math.max(0, Math.min(MAX_MIKE_MINUTES, Number(event.target.value) || 0)) })}
                     />
                   </label>
                   <label className="text-xs text-zinc-500">
-                    Manual estimate
+                    Minutes by hand
                     <input
                       type="number"
+                      min={0}
+                      max={MAX_ESTIMATED_MANUAL_MINUTES}
                       className="mt-1 w-full bg-zinc-800 text-sm text-white rounded-lg px-2 py-2"
                       defaultValue={row.estimated_manual_minutes ?? ''}
-                      onBlur={(event) => patchActivity(row.id, { estimated_manual_minutes: event.target.value === '' ? null : Math.max(0, Number(event.target.value) || 0) })}
+                      onBlur={(event) => patchActivity(row.id, { estimated_manual_minutes: event.target.value === '' ? null : Math.max(0, Math.min(MAX_ESTIMATED_MANUAL_MINUTES, Number(event.target.value) || 0)) })}
                     />
                   </label>
                   {row.kind === 'ai_assisted' && (
@@ -564,7 +605,7 @@ export function InsightsScreen() {
 
       <Card>
         <CardHeader><CardTitle>Intake keys</CardTitle></CardHeader>
-        <p className="text-sm text-zinc-400 mb-3">Create a write-only key for Claude or OpenAI. The key is shown once. Coach bot keys cannot submit here.</p>
+        <p className="text-sm text-zinc-400 mb-3">Create a write-only key for Claude, ChatGPT, or another AI tool. The key is shown once. Coach bot keys cannot submit here.</p>
         {freshKey && (
           <div className="mb-3 p-3 rounded-lg bg-zinc-800 text-sm text-white break-all">
             New key: {freshKey}
@@ -573,7 +614,21 @@ export function InsightsScreen() {
         )}
         <div className="flex gap-2 mb-3">
           <button onClick={() => createKey('claude')} className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-white inline-flex items-center gap-2"><KeyRound size={16} /> Claude key</button>
-          <button onClick={() => createKey('openai')} className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-white inline-flex items-center gap-2"><KeyRound size={16} /> OpenAI key</button>
+          <button onClick={() => createKey('openai')} className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-white inline-flex items-center gap-2"><KeyRound size={16} /> ChatGPT key</button>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2 mb-3">
+          <input
+            className="flex-1 bg-zinc-800 text-sm text-white rounded-lg px-3 py-2"
+            placeholder="Another AI tool name"
+            value={extraToolName}
+            onChange={(event) => setExtraToolName(event.target.value)}
+          />
+          <button
+            onClick={() => createKey('other_ai')}
+            className="px-3 py-2 rounded-lg text-sm bg-zinc-800 text-white inline-flex items-center gap-2"
+          >
+            <KeyRound size={16} /> Extra AI key
+          </button>
         </div>
         <ul className="space-y-2 text-sm">
           {keys.map((key) => (
