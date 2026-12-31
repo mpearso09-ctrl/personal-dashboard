@@ -43,6 +43,10 @@ export const DEFAULT_REDIRECT_URI =
 
 export const DEFAULT_TIMEZONE = 'America/Halifax';
 
+/** Daily Fitbit report is sent at this local hour in America/Halifax, all year. */
+export const FITBIT_REPORT_TIME_ZONE = DEFAULT_TIMEZONE;
+export const FITBIT_REPORT_LOCAL_HOUR = 5;
+
 export const DEFAULT_REPORT_FROM = 'Pearson Dashboard <reports@frameworksinc.ca>';
 
 export const OAUTH_STATE_COOKIE = 'gh_oauth_state';
@@ -56,12 +60,84 @@ export function googleHealthRedirectUri(): string {
 }
 
 /**
- * Daily cron omits the flag and sends a report. Hourly runs pass email=0
- * (also false, no, or off) and only sync.
+ * Daily cron omits the flag and asks for a report. Hourly runs pass email=0
+ * (also false, no, or off) and only sync. An explicit truthy flag such as
+ * email=1 is a force-send.
  */
 export function fitbitEmailRequested(flag: string | null): boolean {
   if (flag == null || flag.trim() === '') return true;
   return !['0', 'false', 'no', 'off'].includes(flag.trim().toLowerCase());
+}
+
+/** True when the caller set email=1, true, yes, or another non-empty send flag. */
+export function fitbitEmailForceRequested(flag: string | null): boolean {
+  return flag != null && flag.trim() !== '' && fitbitEmailRequested(flag);
+}
+
+/** Hour of day in America/Halifax, using the IANA zone rather than a fixed offset. */
+export function halifaxHour(now: Date = new Date()): number {
+  const hour = new Intl.DateTimeFormat('en-US', {
+    timeZone: FITBIT_REPORT_TIME_ZONE,
+    hour: 'numeric',
+    hourCycle: 'h23',
+  }).formatToParts(now).find((part) => part.type === 'hour')?.value;
+  if (hour == null) throw new Error('Could not read the America/Halifax hour');
+  const value = Number(hour);
+  return value === 24 ? 0 : value;
+}
+
+/** Civil date in America/Halifax, as YYYY-MM-DD. */
+export function halifaxDate(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: FITBIT_REPORT_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  const day = parts.find((part) => part.type === 'day')?.value;
+  if (!year || !month || !day) throw new Error('Could not read the America/Halifax date');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Vercel Cron Jobs identify themselves with this user agent and schedule
+ * header. Manual calls and the hourly email=0 jobs do not.
+ */
+export function isVercelCronRequest(headers: Headers): boolean {
+  const userAgent = headers.get('user-agent') ?? '';
+  if (/vercel-cron/i.test(userAgent)) return true;
+  if (headers.has('x-vercel-cron-schedule')) return true;
+  return headers.get('x-vercel-cron') === '1';
+}
+
+/**
+ * Whether this cron request should try to send mail.
+ * email=0 never sends. An explicit force-send ignores the clock. A Vercel
+ * daily cron sends only when America/Halifax is in the 5 AM hour. A manual
+ * call with the flag omitted still sends, so the hour gate cannot block it.
+ */
+export function fitbitCronEmailEnabled(
+  flag: string | null,
+  options: { vercelCron: boolean; now?: Date },
+): boolean {
+  if (!fitbitEmailRequested(flag)) return false;
+  if (fitbitEmailForceRequested(flag)) return true;
+  if (!options.vercelCron) return true;
+  return halifaxHour(options.now ?? new Date()) === FITBIT_REPORT_LOCAL_HOUR;
+}
+
+/**
+ * Resend idempotency key for one automatic Fitbit email on a Halifax date.
+ * A second automatic send the same day reuses the key and does not deliver
+ * another copy. Force-sends omit the key.
+ */
+export function fitbitDailyEmailIdempotencyKey(
+  kind: 'report' | 'reconnect',
+  now: Date = new Date(),
+): string {
+  return `fitbit-${kind}-${halifaxDate(now)}`;
 }
 
 export function reportRecipient(): string[] {
@@ -104,8 +180,9 @@ export type FitbitReportDecision =
 
 /**
  * Whether this sync should send mail. `emailEnabled` is false for hourly
- * runs (`email=0`); those never send, even when the account matches.
- * A matching account is one whose auth email is listed in FITBIT_REPORT_EMAIL.
+ * runs (`email=0`) and for the off-hour Vercel cron; those never send, even
+ * when the account matches. A matching account is one whose auth email is
+ * listed in FITBIT_REPORT_EMAIL.
  */
 export function fitbitReportDecision(
   emailEnabled: boolean,

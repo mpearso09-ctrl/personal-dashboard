@@ -8,6 +8,7 @@ import {
   hasScope,
   isValidTimeZone,
   FITBIT_REPORT_EMAIL_UNREADABLE,
+  fitbitDailyEmailIdempotencyKey,
   fitbitEmailErrorPatch,
   fitbitReportDecision,
   reportFromAddress,
@@ -93,10 +94,16 @@ export type SyncOptions = {
    * FITBIT_REPORT_EMAIL is actually mailed. Hourly runs pass false.
    */
   email?: boolean;
+  /**
+   * Explicit email=1 resend. Automatic sends reuse a Halifax-date
+   * idempotency key so the same day's report cannot go out twice.
+   */
+  forceEmail?: boolean;
 };
 
 export async function syncGoogleHealthUser(userId: string, options: SyncOptions = {}): Promise<SyncResult> {
   const emailEnabled = options.email !== false;
+  const forceEmail = options.forceEmail === true;
   const admin = createServiceClient();
   const { data: token, error } = await admin
     .from('google_health_tokens')
@@ -124,7 +131,7 @@ export async function syncGoogleHealthUser(userId: string, options: SyncOptions 
       last_sync_error: message,
     });
     const email = emailEnabled
-      ? await sendEmail(admin, userId, message, null)
+      ? await sendEmail(admin, userId, message, null, forceEmail)
       : { sent: false, reason: 'skipped' };
     return { ok: false, userId, error: message, email };
   }
@@ -248,7 +255,7 @@ export async function syncGoogleHealthUser(userId: string, options: SyncOptions 
     const message = err instanceof Error ? err.message : 'Could not save Fitbit data';
     await writeState(admin, userId, { connected: true, last_sync_error: message });
     const email = emailEnabled
-      ? await sendEmail(admin, userId, message, null)
+      ? await sendEmail(admin, userId, message, null, forceEmail)
       : { sent: false, reason: 'skipped' };
     return { ok: false, userId, error: message, timezone: timeZone, yesterday, today, skipped, email };
   }
@@ -260,6 +267,7 @@ export async function syncGoogleHealthUser(userId: string, options: SyncOptions 
       today,
       skipped,
       warning,
+      forceEmail,
     })
     : null;
   await writeState(admin, userId, {
@@ -513,7 +521,7 @@ async function writeDay(admin: SupabaseClient, userId: string, date: string, pat
 async function sendReport(
   admin: SupabaseClient,
   userId: string,
-  input: { yesterday: string; today: string; skipped: string[]; warning: string | null },
+  input: { yesterday: string; today: string; skipped: string[]; warning: string | null; forceEmail?: boolean },
 ): Promise<{ sent: boolean; reason?: string }> {
   const allowed = await reportRecipientStatus(admin, userId);
   if (!allowed.send) return { sent: false, reason: allowed.reason };
@@ -571,7 +579,11 @@ async function sendReport(
     day: 'numeric',
     timeZone: 'UTC',
   });
-  return deliver(html, `Fitbit daily — ${label}`);
+  return deliver(
+    html,
+    `Fitbit daily — ${label}`,
+    input.forceEmail ? undefined : fitbitDailyEmailIdempotencyKey('report'),
+  );
 }
 
 async function yesterdayNutritionHtml(admin: SupabaseClient, userId: string, date: string): Promise<string> {
@@ -591,6 +603,7 @@ async function sendEmail(
   userId: string,
   message: string,
   html: string | null,
+  forceEmail = false,
 ): Promise<{ sent: boolean; reason?: string }> {
   const allowed = await reportRecipientStatus(admin, userId);
   if (!allowed.send) return { sent: false, reason: allowed.reason };
@@ -600,7 +613,11 @@ async function sendEmail(
     <p>${message.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>
     <p>Open the dashboard, go to Fitness, and choose Connect Fitbit.</p>
   </div>`;
-  const result = await deliver(body, 'Fitbit sync needs a reconnect');
+  const result = await deliver(
+    body,
+    'Fitbit sync needs a reconnect',
+    forceEmail ? undefined : fitbitDailyEmailIdempotencyKey('reconnect'),
+  );
   await writeState(admin, userId, fitbitEmailErrorPatch(result));
   return result;
 }
@@ -622,7 +639,11 @@ async function reportRecipientStatus(
   }
 }
 
-async function deliver(html: string, subject: string): Promise<{ sent: boolean; reason?: string }> {
+async function deliver(
+  html: string,
+  subject: string,
+  idempotencyKey?: string,
+): Promise<{ sent: boolean; reason?: string }> {
   const apiKey = process.env.RESEND_API_KEY;
   const to = reportRecipient();
   if (!apiKey) return { sent: false, reason: 'RESEND_API_KEY is not set' };
@@ -635,7 +656,7 @@ async function deliver(html: string, subject: string): Promise<{ sent: boolean; 
       to,
       subject,
       html,
-    });
+    }, idempotencyKey ? { idempotencyKey } : undefined);
     if (error) return { sent: false, reason: error.message };
     return { sent: true };
   } catch (err) {

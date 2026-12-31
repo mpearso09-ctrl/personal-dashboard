@@ -1,6 +1,10 @@
 import { timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
-import { fitbitEmailRequested } from '@/lib/google-health/config';
+import {
+  fitbitCronEmailEnabled,
+  fitbitEmailForceRequested,
+  isVercelCronRequest,
+} from '@/lib/google-health/config';
 import { syncAllConnected } from '@/lib/google-health/sync';
 
 export const dynamic = 'force-dynamic';
@@ -18,12 +22,19 @@ function authorized(request: Request): boolean {
 }
 
 /**
- * The daily Vercel cron omits this and asks for the report. Hourly runs pass
- * email=0 and stay silent. The report is sent only for the connected account
- * whose auth email is listed in FITBIT_REPORT_EMAIL; every account still syncs.
+ * The daily Vercel cron omits the email flag. Both UTC runs still sync; the
+ * report goes out only when America/Halifax is in the 5 AM hour. Hourly runs
+ * pass email=0 and stay silent. email=1 force-sends, and a manual call with
+ * the flag omitted still sends, so the Halifax-hour check does not block those
+ * paths. The report is sent only for the connected account whose auth email is
+ * listed in FITBIT_REPORT_EMAIL; every account still syncs.
  */
-function emailRequested(request: Request): boolean {
-  return fitbitEmailRequested(new URL(request.url).searchParams.get('email'));
+function emailDecision(request: Request): { email: boolean; forceEmail: boolean } {
+  const flag = new URL(request.url).searchParams.get('email');
+  const email = fitbitCronEmailEnabled(flag, {
+    vercelCron: isVercelCronRequest(request.headers),
+  });
+  return { email, forceEmail: email && fitbitEmailForceRequested(flag) };
 }
 
 async function handle(request: Request) {
@@ -35,8 +46,8 @@ async function handle(request: Request) {
   }
 
   try {
-    const email = emailRequested(request);
-    const results = await syncAllConnected({ email });
+    const { email, forceEmail } = emailDecision(request);
+    const results = await syncAllConnected({ email, forceEmail });
     const failed = results.filter((result) => !result.ok).length;
     return NextResponse.json({ ok: failed === 0, synced: results.length, failed, email, results });
   } catch (err) {
