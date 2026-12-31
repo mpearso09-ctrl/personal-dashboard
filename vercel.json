@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/fitbit-sync",
-      "schedule": "30 8 * * *"
+      "schedule": "0 9 * * *"
     }
   ]
 }
