@@ -2,7 +2,7 @@
 
 Private day and week view of where Mike's time went, how much involved AI, and estimated man-hours of work AI completed. Only Mike (`ef7d8079-ded2-486a-b0c8-d0812f890c07`) can open `/insights`.
 
-Apply `supabase/migrations/20261229_weekly_insights.sql`, then `supabase/migrations/20261229_insights_prompt_count.sql` if it is not already applied, then `supabase/migrations/20261229_weekly_insights_improvements.sql`.
+Apply `supabase/migrations/20261229_weekly_insights.sql`, then `supabase/migrations/20261229_insights_prompt_count.sql` if it is not already applied, then `supabase/migrations/20261229_weekly_insights_improvements.sql`. `public.bot_time_saved` already exists in production; `supabase/migrations/20270101_bot_time_saved.sql` keeps the repo in sync and is safe to re-run.
 
 The nightly job (about 3 AM America/Halifax) writes with admin SQL. Claude, ChatGPT, and extra AI tools can submit a daily report through HTTP or SQL. Submitted items count in totals immediately with `review_status = 'pending'`. The nightly job can recategorize them and mark them reviewed.
 
@@ -249,5 +249,7 @@ select public.insights_ingest(
 All figures are estimates. Overlapping minutes of Mike's own time count once; AI-assisted time wins over calendar. Unrecorded time is waking time not covered. Leisure & curiosity saves nothing. Automated background work is shown separately.
 
 Time saved on a completed AI-assisted task is `max(0, by-hand minutes − prompting minutes)`. By-hand minutes are `estimated_manual_minutes` when set, otherwise the matching task-type default. Tasks with neither value save nothing. Day and week totals add those same per-task figures. `estimated_manual_minutes` may be up to 60000. `mike_minutes` stays capped at 1440.
+
+Bot time saved is a separate tally of work bots do on their own, such as sorting email and syncing accounts. It is shown on `/insights` only and is not added to AI time saved, weekly KPIs, or the shareable summary. Soft-removed rows (`removed_at` set) are left out.
 
 If a stored weekly narrative is older than any activity in that week, the share view uses the generated summary instead.

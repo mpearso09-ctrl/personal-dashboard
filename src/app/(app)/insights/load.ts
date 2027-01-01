@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { fetchAllRows } from '@/lib/utils';
+import type { BotTimeSavedRow } from '@/lib/insights/bot-time-saved';
 import type {
   InsightsActivity,
   InsightsDayStatus,
@@ -78,6 +79,17 @@ export async function loadInsightsRange(
   ]);
 
   return { activities, statuses, narratives, questions, rules, estimates };
+}
+
+export async function loadBotTimeSaved(supabase: SupabaseClient) {
+  return fetchAllRows<BotTimeSavedRow>((from, to) =>
+    page(supabase
+      .from('bot_time_saved')
+      .select('id, user_id, activity_date, bot, task_type, count, minutes_each, minutes_source, minutes_saved, updated_at, removed_at')
+      .is('removed_at', null)
+      .order('activity_date')
+      .range(from, to)),
+  );
 }
 
 export async function latestProcessedDay(supabase: SupabaseClient): Promise<string | null> {
