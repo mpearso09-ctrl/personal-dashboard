@@ -37,6 +37,7 @@ import {
   type InsightsKind,
 } from '@/lib/insights/constants';
 import { shareNarrative, usableStoredNarrative } from '@/lib/insights/narrative';
+import type { BotTimeSavedRow } from '@/lib/insights/bot-time-saved';
 import type {
   InsightsActivity,
   InsightsDayStatus,
@@ -46,8 +47,9 @@ import type {
   InsightsRule,
   InsightsTaskEstimate,
 } from '@/lib/insights/types';
+import { BotTimeSavedPanel } from './bot-time-saved-panel';
 import { DailyKpiCard } from './daily-kpis';
-import { latestProcessedDay, loadInsightsRange } from './load';
+import { latestProcessedDay, loadBotTimeSaved, loadInsightsRange } from './load';
 
 function deltaLabel(value: number, suffix = ''): string {
   const rounded = Math.round(value);
@@ -77,6 +79,8 @@ export function InsightsScreen() {
   const [questions, setQuestions] = useState<InsightsQuestion[]>([]);
   const [rules, setRules] = useState<InsightsRule[]>([]);
   const [estimates, setEstimates] = useState<InsightsTaskEstimate[]>([]);
+  const [botRows, setBotRows] = useState<BotTimeSavedRow[]>([]);
+  const [botError, setBotError] = useState('');
   const [keys, setKeys] = useState<InsightsIntakeKey[]>([]);
   const [freshKey, setFreshKey] = useState('');
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
@@ -103,6 +107,16 @@ export function InsightsScreen() {
       } else {
         setError('Could not load weekly insights.');
       }
+    }
+    try {
+      setBotRows(await loadBotTimeSaved(supabase));
+      setBotError('');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      setBotRows([]);
+      setBotError(/bot_time_saved|schema cache|does not exist/i.test(message)
+        ? 'Bot time saved is not available yet.'
+        : 'Could not load bot time saved.');
     }
     const keyRes = await fetch('/api/insights/keys');
     if (keyRes.ok) {
@@ -383,6 +397,10 @@ export function InsightsScreen() {
             </div>
           </Card>
         </>
+      )}
+
+      {weekStart && (
+        <BotTimeSavedPanel weekStart={weekStart} rows={botRows} error={botError} />
       )}
 
       {view === 'day' && dayMetrics && dayMetrics.missingSources.length > 0 && (
