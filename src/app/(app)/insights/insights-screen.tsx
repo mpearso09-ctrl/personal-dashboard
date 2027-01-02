@@ -48,6 +48,7 @@ import type {
   InsightsTaskEstimate,
 } from '@/lib/insights/types';
 import { BotTimeSavedPanel } from './bot-time-saved-panel';
+import { countRow, exportedCounts } from '@/lib/insights/chatgpt-counts';
 import { DailyKpiCard } from './daily-kpis';
 import { latestProcessedDay, loadBotTimeSaved, loadInsightsRange } from './load';
 
@@ -68,6 +69,9 @@ export function InsightsScreen() {
 
   const [ready, setReady] = useState(false);
   const [setup, setSetup] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
+  const [importPreview, setImportPreview] = useState<{day:string; count:number} | null>(null);
+  const [importNote, setImportNote] = useState('');
   const [error, setError] = useState('');
   const [date, setDate] = useState(requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : '');
   const [weekStart, setWeekStart] = useState(
@@ -621,6 +625,53 @@ export function InsightsScreen() {
         </div>
       </Card>
 
+      {user && isInsightsOwner(user.id) && view === 'day' && date && (
+        <Card>
+          <CardHeader><CardTitle>ChatGPT prompt counts</CardTitle></CardHeader>
+          <p className="text-sm text-zinc-400">Select all conversations JSON files from one export. Parsing stays in this browser. Only a total for the selected Halifax day is saved, with no chat text, titles or time estimates. Counts include visible user messages across work and personal chats, including distinct edits.</p>
+          <input type="file" accept=".json" multiple disabled={importBusy}
+            className="my-3 block max-w-full text-sm"
+            onChange={async event => {
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = '';
+              setImportPreview(null);
+              setImportNote('');
+              if (!files.length) return;
+              setImportBusy(true);
+              try {
+                const result = exportedCounts(await Promise.all(files.map(async file => JSON.parse(await file.text()))));
+                setImportPreview({ day: date, count: result.days.get(date) ?? 0 });
+                if (result.skipped) setImportNote(result.skipped + ' undated messages excluded.');
+              } catch { setImportNote('Unable to read the export. Select extracted conversations JSON files.'); }
+              finally { setImportBusy(false); }
+            }} />
+          {importPreview?.day === date && (
+            <button className="rounded-lg bg-blue-600 px-3 py-2 text-sm disabled:opacity-50"
+              disabled={importBusy || !importPreview.count || importPreview.count > 5000}
+              onClick={async () => {
+                setImportBusy(true);
+                try {
+                  const row = countRow(user.id, date, importPreview.count);
+                  const existing = await supabase.from('insights_activities').select('id')
+                    .eq('user_id', user.id).eq('source', 'openai').eq('activity_date', date)
+                    .not('prompt_count','is',null).limit(1);
+                  if (existing.error) throw existing.error;
+                  if (existing.data?.length) {
+                    setImportNote('An OpenAI count already exists for this day. No change made.');
+                    return;
+                  }
+                  const result = await supabase.from('insights_activities').insert(row);
+                  if (result.error) throw result.error;
+                  setImportNote('Saved the daily count.');
+                  setImportPreview(null);
+                  await load(date, weekStart);
+                } catch { setImportNote('Could not save. Check the selected day before retrying.'); }
+                finally { setImportBusy(false); }
+              }}>Save {importPreview.count} prompts for {date}</button>
+          )}
+          <p role="status" className="text-sm text-zinc-400">{importNote}</p>
+        </Card>
+      )}
       <Card>
         <CardHeader><CardTitle>Intake keys</CardTitle></CardHeader>
         <p className="text-sm text-zinc-400 mb-3">Create a write-only key for Claude, ChatGPT, or another AI tool. The key is shown once. Coach bot keys cannot submit here.</p>

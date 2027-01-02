@@ -1,0 +1,155 @@
+.pearson {
+  background:
+    radial-gradient(ellipse at 80% 0, #113150, transparent 45%), #040e1b;
+  color: #e6f5ff;
+  padding: clamp(12px, 2vw, 32px);
+  border-radius: 20px;
+  line-height: 1.55;
+  min-height: 90vh;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pearson section {
+  margin: 15px 0;
+  padding: clamp(14px, 2vw, 28px);
+  background: linear-gradient(120deg, #0a2135e6, #061321);
+  border: 1px solid #1b435e;
+  border-radius: 16px;
+  box-shadow: 0 12px 24px #0003;
+}
+.pearson h1,
+.pearson h2,
+.pearson strong {
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-size: clamp(26px, 3vw, 42px);
+}
+.pearson h2 {
+  font-size: 27px;
+}
+.pearson h3 {
+  margin-top: 18px;
+  font-weight: 600;
+}
+.pearson .line,
+.pearson .region {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 0;
+}
+.pearson small,
+.pearson label {
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  color: #9ec6dd;
+}
+.pearson p,
+.pearson details {
+  margin: 12px 0;
+}
+.pearson summary {
+  cursor: pointer;
+  padding: 10px 0;
+  border-top: 1px solid #24405a;
+}
+.pearson button,
+.pearson input:not([type='checkbox']) {
+  color: #d5f6ff;
+  padding: 8px 12px;
+  background: #0a1b30;
+  border-radius: 9px;
+  border: 1px solid #23455f;
+  font: inherit;
+  cursor: pointer;
+  max-width: 100%;
+  min-width: 0;
+}
+.pearson input {
+  accent-color: #47dcff;
+}
+.pearson form input {
+  flex: 1 1 230px;
+  cursor: text !important;
+}
+.pearson a,
+.pearson b {
+  color: #60dbff;
+}
+.pearson button:hover,
+.pearson button[aria-pressed='true'] {
+  background: #103953;
+  color: #9cefff;
+  border-color: #45dcff;
+  box-shadow: inset 0 0 18px #19cfff16;
+}
+.pearson .region {
+  width: 100%;
+  padding: 8px 12px;
+  margin: 4px 0;
+}
+.pearson canvas {
+  width: 100%;
+  height: 435px;
+  touch-action: none;
+  cursor: grab;
+}
+.pearson .bodygrid {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 18px;
+  align-items: center;
+}
+.pearson .metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.pearson strong {
+  display: block;
+  color: #54e7ff;
+}
+.pearson .spark {
+  height: 170px;
+  display: flex;
+  align-items: end;
+  gap: 1%;
+  margin: 24px 0;
+  background: repeating-linear-gradient(#1e4158 0 1px, transparent 1px 34px);
+}
+.pearson .spark div {
+  flex: 1;
+  display: flex;
+  justify-content: end;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+}
+.pearson .spark span {
+  background: linear-gradient(#5ce6ff, #0a62b0);
+  width: 75%;
+  border-radius: 4px 4px 0 0;
+  box-shadow: 0 0 15px #18adff33;
+  transition: height 0.3s;
+}
+@media (max-width: 760px) {
+  .pearson .bodygrid,
+  .pearson .metrics {
+    grid-template-columns: 1fr;
+  }
+  .pearson .metrics button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .pearson canvas {
+    height: 340px;
+  }
+  .pearson .line {
+    font-size: 14px;
+  }
+}

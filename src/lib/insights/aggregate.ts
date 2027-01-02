@@ -1,3 +1,4 @@
+import { countOnly } from './chatgpt-counts.ts';
 import { shiftDate } from '../utils.ts';
 import {
   DEFAULT_SLEEP_MINUTES,
@@ -165,16 +166,18 @@ function addToolStats(
  * cover the same set, completed AI-assisted work outside leisure, so they compare.
  */
 export function dailyKpis(date: string, activities: InsightsActivity[], estimates: Record<string, number>): DailyKpis {
-  const rows = activities.filter((row) => !row.removed_at && row.activity_date === date && row.kind !== 'human');
+  const all = activities.filter((row) => !row.removed_at && row.activity_date === date && row.kind !== 'human');
+  const rows = all.filter(row => !countOnly(row));
   const prompted = rows.filter((row) => row.kind === 'ai_assisted');
-  const counted = prompted.filter((row) => row.prompt_count != null);
+  const hasOpenAI = prompted.some(row => row.source === 'openai' && row.prompt_count != null);
+  const counted = all.filter(row => row.kind === 'ai_assisted' && row.prompt_count != null && !(hasOpenAI && countOnly(row)));
   const measured = prompted.filter((row) => row.completed && effectiveCategory(row) !== 'leisure_curiosity');
   const sum = (list: InsightsActivity[], pick: (row: InsightsActivity) => number) => list.reduce((total, row) => total + pick(row), 0);
   const involvementMinutes = sum(measured, (row) => row.mike_minutes);
   const manualMinutes = sum(measured, (row) => estimateMinutes(row, estimates));
   return {
     prompts: counted.length ? sum(counted, (row) => row.prompt_count ?? 0) : null,
-    tasksWithPrompts: counted.length,
+    tasksWithPrompts: counted.filter(row => !countOnly(row)).length,
     promptedTasks: prompted.length,
     tasks: rows.length,
     completed: rows.filter((row) => row.completed).length,
@@ -302,7 +305,7 @@ export function aggregateDay(
   status: InsightsDayStatus | null,
   estimates: Record<string, number>,
 ): DayMetrics {
-  const live = activities.filter((row) => !row.removed_at && row.activity_date === date);
+  const live = activities.filter((row) => !countOnly(row) && !row.removed_at && row.activity_date === date);
   const metrics = emptyMetrics(status?.sleep_minutes ?? null);
   const slots: Array<Slot | null> = Array.from({ length: 1440 }, () => null);
 
