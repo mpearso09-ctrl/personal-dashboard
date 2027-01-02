@@ -5,9 +5,10 @@ import { createClient } from '@/lib/supabase-browser';
 import { useAuth } from '@/components/auth-provider';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { coerceSession } from '@/lib/fitness-metrics';
+import { keepActiveSessions, trainingSoftRemovePatch } from '@/lib/training-sessions';
 import { cn, formatDate, getToday, getWeekStart, shiftDate } from '@/lib/utils';
 import { DEFAULT_GYM_EXERCISES } from '@/lib/types';
-import type { TrainingSession, SessionType, RunSubtype, GymExercise, MilestoneType, MilestoneEntry } from '@/lib/types';
+import type { TrainingSession, SessionType, RunSubtype, GymExercise, StrengthExerciseLog, MilestoneType, MilestoneEntry } from '@/lib/types';
 import {
   Zap, Footprints, Dumbbell, Flame, Check, ChevronLeft, ChevronRight,
   Trash2, Plus, Minus, Trophy, CalendarDays, X, Sunset,
@@ -62,11 +63,16 @@ function summary(s: TrainingSession): string {
   if (s.type === 'gym') {
     const ex = s.exercises ?? [];
     if (!ex.length) {
-      const bits = [s.duration_min ? fmtTime(s.duration_min) : null, s.notes?.replace(/^Fitbit · /, '') || null].filter(Boolean);
+      const bits = [s.duration_min ? fmtTime(s.duration_min) : null, (s.coach_notes || s.notes)?.replace(/^Fitbit · /, '') || null].filter(Boolean);
       return bits.join(' · ') || 'Workout';
     }
-    const done = ex.reduce((a, e) => a + e.done.filter(Boolean).length, 0);
-    const tot = ex.reduce((a, e) => a + e.target_sets, 0);
+    if (ex.some((e) => Array.isArray((e as StrengthExerciseLog).sets))) {
+      const sets = ex.reduce((total, e) => total + (Array.isArray((e as StrengthExerciseLog).sets) ? (e as StrengthExerciseLog).sets.length : 0), 0);
+      return `${ex.length} exercise${ex.length === 1 ? '' : 's'} · ${sets} sets`;
+    }
+    const gym = ex as GymExercise[];
+    const done = gym.reduce((a, e) => a + (e.done ?? []).filter(Boolean).length, 0);
+    const tot = gym.reduce((a, e) => a + (e.target_sets ?? 0), 0);
     return `${done}/${tot} sets`;
   }
   return `${s.duration_min ? fmtTime(s.duration_min) : '—'}${s.rpe ? ` · RPE ${s.rpe}` : ''}${s.subtype === 'hyrox_class' ? ' · HYROX class' : ''}`;
@@ -122,7 +128,7 @@ export function TrainingLogger({ onLogged }: { onLogged?: () => void } = {}) {
     if (!user) return;
     const { data } = await supabase.from('training_sessions').select('*').eq('user_id', user.id)
       .gte('date', shiftDate(getToday(), -180)).order('date', { ascending: false }).order('created_at', { ascending: false });
-    setSessions(((data as TrainingSession[]) ?? []).map(coerceSession));
+    setSessions(keepActiveSessions((data as TrainingSession[]) ?? []).map(coerceSession));
   }, [user]);
   useEffect(() => { load(); }, [load]);
 
@@ -131,8 +137,13 @@ export function TrainingLogger({ onLogged }: { onLogged?: () => void } = {}) {
     const d = emptyDraft(date, type);
     if (type === 'gym') {
       // prefill last weights
-      const last = sessions.find((s) => s.type === 'gym' && s.exercises);
-      if (last?.exercises) d.exercises = d.exercises!.map((e) => ({ ...e, weight: last.exercises!.find((x) => x.name === e.name)?.weight ?? null }));
+      const last = sessions.find((s) => s.type === 'gym' && s.exercises?.some((e) => 'weight' in e));
+      if (last?.exercises) {
+        d.exercises = (d.exercises as GymExercise[]).map((e) => ({
+          ...e,
+          weight: (last.exercises as GymExercise[]).find((x) => x.name === e.name)?.weight ?? null,
+        }));
+      }
     }
     setDraft(d); setTimeText('');
   };
@@ -175,7 +186,7 @@ export function TrainingLogger({ onLogged }: { onLogged?: () => void } = {}) {
 
   const remove = async (id: string) => {
     if (!confirm('Delete this session?')) return;
-    await supabase.from('training_sessions').delete().eq('id', id);
+    await supabase.from('training_sessions').update(trainingSoftRemovePatch('Removed from the training log.')).eq('id', id);
     load();
     onLogged?.();
   };
@@ -193,7 +204,14 @@ export function TrainingLogger({ onLogged }: { onLogged?: () => void } = {}) {
     .map((s) => ({ date: s.date, pace: +(pace(s.duration_min, s.distance_km)!).toFixed(2), km: s.distance_km })).reverse(), [sessions]);
   const liftTrend = useMemo(() => {
     const rows = sessions.filter((s) => s.type === 'gym' && s.exercises).reverse();
-    return rows.map((s) => { const o: Record<string, string | number | null> = { date: s.date }; s.exercises!.forEach((e) => { o[e.name] = e.weight; }); return o; });
+    return rows.map((s) => {
+      const o: Record<string, string | number | null> = { date: s.date };
+      s.exercises!.forEach((e) => {
+        if ('weight' in e) o[e.name] = e.weight;
+        else if (Array.isArray(e.sets) && e.sets.length) o[e.name] = e.sets[e.sets.length - 1]?.weight_lb ?? null;
+      });
+      return o;
+    });
   }, [sessions]);
   const weeklyVolume = useMemo(() => {
     const m = new Map<string, Record<SessionType, number>>();
@@ -288,11 +306,11 @@ export function TrainingLogger({ onLogged }: { onLogged?: () => void } = {}) {
           </div>
         )}
 
-        {draft.type === 'gym' && draft.exercises && (
+        {draft.type === 'gym' && draft.exercises && draft.exercises.every((e) => 'done' in e) && (
           <div className="space-y-2">
-            {draft.exercises.map((ex, i) => {
+            {(draft.exercises as GymExercise[]).map((ex, i) => {
               const doneN = ex.done.filter(Boolean).length; const all = doneN === ex.target_sets;
-              const setEx = (patch: Partial<GymExercise>) => setDraft({ ...draft, exercises: draft.exercises!.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
+              const setEx = (patch: Partial<GymExercise>) => setDraft({ ...draft, exercises: (draft.exercises as GymExercise[]).map((e, j) => (j === i ? { ...e, ...patch } : e)) });
               return (
                 <div key={ex.name} className={cn('rounded-xl px-3 py-2.5 border', all ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-zinc-800/60 border-transparent')}>
                   <div className="flex items-center gap-2">
@@ -410,7 +428,15 @@ export function TrainingLogger({ onLogged }: { onLogged?: () => void } = {}) {
               </button>
               {open && (
                 <div className="pb-3 pl-12 text-xs text-zinc-400 space-y-1">
-                  {s.type === 'gym' && s.exercises && <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">{s.exercises.map((e) => <div key={e.name} className="flex justify-between"><span>{e.name}</span><span className="text-zinc-300 tabular-nums">{e.weight ?? '—'} lbs · {e.done.filter(Boolean).length}/{e.target_sets}</span></div>)}</div>}
+                  {s.type === 'gym' && s.exercises && <div className="grid grid-cols-2 gap-x-4 gap-y-0.5">{s.exercises.map((e) => {
+                    if (Array.isArray((e as StrengthExerciseLog).sets)) {
+                      const sets = (e as StrengthExerciseLog).sets;
+                      const last = sets[sets.length - 1];
+                      return <div key={e.name} className="flex justify-between"><span>{e.name}</span><span className="text-zinc-300 tabular-nums">{sets.length}×{last?.reps ?? '—'} · {last?.weight_lb ? `${last.weight_lb} lbs` : 'BW'}</span></div>;
+                    }
+                    const gym = e as GymExercise;
+                    return <div key={e.name} className="flex justify-between"><span>{e.name}</span><span className="text-zinc-300 tabular-nums">{gym.weight ?? '—'} lbs · {(gym.done ?? []).filter(Boolean).length}/{gym.target_sets}</span></div>;
+                  })}</div>}
                   {s.avg_hr && <div>Avg HR {s.avg_hr}{s.max_hr ? ` · Max ${s.max_hr}` : ''}</div>}
                   {s.rpe && <div>RPE {s.rpe}</div>}
                   {s.notes && <div className="text-zinc-300 whitespace-pre-wrap">{s.notes}</div>}

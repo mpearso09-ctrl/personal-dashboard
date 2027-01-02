@@ -328,6 +328,19 @@ export interface GymExercise {
   done: boolean[];
 }
 
+export interface StrengthSetLog {
+  reps: number;
+  weight_lb: number;
+  notes?: string;
+}
+
+export interface StrengthExerciseLog {
+  name: string;
+  sets: StrengthSetLog[];
+  notes?: string;
+  muscle_groups?: { group: string; role: 'primary' | 'secondary' }[] | string[];
+}
+
 export interface TrainingSession {
   id: string;
   user_id: string;
@@ -342,10 +355,13 @@ export interface TrainingSession {
   rounds: number | null;
   work_sec: number | null;
   rest_sec: number | null;
-  exercises: GymExercise[] | null;
+  exercises: (GymExercise | StrengthExerciseLog)[] | null;
   notes: string | null;
+  coach_notes?: string | null;
   source?: string | null;
   source_id?: string | null;
+  removed_at?: string | null;
+  removed_reason?: string | null;
   created_at: string;
 }
 

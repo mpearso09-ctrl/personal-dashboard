@@ -69,7 +69,7 @@ const TYPE_LABEL: Record<string, string> = {
   hyrox: 'HYROX',
 };
 
-export function workoutSummary(session: Pick<TrainingSession, 'type' | 'subtype' | 'duration_min' | 'distance_km' | 'avg_hr' | 'notes' | 'source'>): string {
+export function workoutSummary(session: Pick<TrainingSession, 'type' | 'subtype' | 'duration_min' | 'distance_km' | 'avg_hr' | 'notes' | 'source'> & { coach_notes?: string | null }): string {
   const bits = [TYPE_LABEL[session.type] ?? session.type];
   const distance = toNumber(session.distance_km);
   const minutes = toNumber(session.duration_min);
@@ -82,7 +82,8 @@ export function workoutSummary(session: Pick<TrainingSession, 'type' | 'subtype'
     bits.push(hours ? `${hours}h ${mins}m` : `${mins} min`);
   }
   if (heart != null && heart > 0) bits.push(`${Math.round(heart)} bpm`);
-  const title = session.notes?.replace(/^Fitbit · /, '').trim();
+  const coachNotes = 'coach_notes' in session ? (session as { coach_notes?: string | null }).coach_notes : null;
+  const title = (coachNotes || session.notes)?.replace(/^Fitbit · /, '').trim();
   if (title && title.toLowerCase() !== bits[0].toLowerCase()) bits.push(title);
   if (session.source === 'google_health') bits.push('Fitbit');
   return bits.join(' · ');

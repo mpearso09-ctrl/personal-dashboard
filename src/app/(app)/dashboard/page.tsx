@@ -16,6 +16,7 @@ import { formatCurrency, getToday, getDayOfChallenge, shiftDate, APP_TIME_ZONE, 
 import { fetchUsdCadRate, toCad } from '@/lib/fx';
 import { isActiveStatus } from '@/lib/budget';
 import { coerceFitnessDaily, coerceSession, metricsOf } from '@/lib/fitness-metrics';
+import { keepActiveSessions } from '@/lib/training-sessions';
 import type {
   FitnessDaily, FitnessGoals, Account, AccountBalance,
   NetWorthEntry, NetWorthItem, BudgetDailyEntry, IncomeDailyEntry, TrainingSession,
@@ -209,7 +210,7 @@ function FitnessSection({
         entries: ((recentRes.data ?? []) as FitnessDaily[]).map(coerceFitnessDaily),
         prevEntries: ((prevRes.data ?? []) as FitnessDaily[]).map(coerceFitnessDaily),
         goals: goalsRes.data,
-        sessions: ((sessionRes.data ?? []) as TrainingSession[]).map(coerceSession),
+        sessions: keepActiveSessions((sessionRes.data ?? []) as TrainingSession[]).map(coerceSession),
         syncAt: syncRes.data?.last_synced_at ?? null,
       });
       setLoading(false);
