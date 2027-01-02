@@ -8,7 +8,7 @@ import { getToday, shiftDate } from '@/lib/utils';
 import { HelpButton } from './help-button';
 import { BodyFigure, type MuscleId } from './body-figure';
 import {
-  MUSCLE_ORDER, fatAndLean, firstLogged, goalForRings, latestOnOrBefore, ringPct, weekMuscleSets,
+  MUSCLE_LABELS, MUSCLE_ORDER, fatAndLean, firstLogged, formatSetCount, goalForRings, latestOnOrBefore, ringPct, weekMuscleSets,
 } from '@/lib/fitness-body';
 
 function fmt(n: number | null | undefined, digits = 0): string {
@@ -41,7 +41,7 @@ export function BodyTab({
   const [pickedDay, setPickedDay] = useState<number | null>(null);
   const dayIndex = Math.min(totalDays, Math.max(1, pickedDay ?? todayIndex));
   const [mode, setMode] = useState<'fat' | 'muscle'>('fat');
-  const [region, setRegion] = useState<MuscleId>('Chest');
+  const [region, setRegion] = useState<MuscleId>('chest');
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
@@ -127,7 +127,7 @@ export function BodyTab({
       <div className="flex justify-end">
         <HelpButton title="Body">
           <p><b>What it is for.</b> See how your body numbers change through the challenge.</p>
-          <p><b>What to do.</b> Drag the figure to turn it. Slide the line at the bottom, or press Play, to move through logged days. Press Muscle to see sets from gym sessions this week.</p>
+          <p><b>What to do.</b> Drag the figure to turn it. Slide the line at the bottom, or press Play, to move through logged days. Press Muscle to see sets per muscle group from this week’s active sessions.</p>
           <p><b>Lean</b> is weight minus fat, and only shows when both weight and body fat are logged. <b>Visceral fat</b> is the number from your scale.</p>
           <p>Days without a weigh-in keep the last logged number and say so. Future days stay blank. Nothing here is a sample.</p>
         </HelpButton>
@@ -207,7 +207,7 @@ export function BodyTab({
           )}
           {mode === 'muscle' && (
             <div className="pointer-events-none absolute right-0 top-[24%] w-40">
-              <div className="text-[30px] leading-tight text-[#8fe6fa]">{region}</div>
+              <div className="text-[30px] leading-tight text-[#8fe6fa]">{MUSCLE_LABELS[region]}</div>
               <div className="text-[15px] text-[#cfe6ed]">{muscles.detail[region]}</div>
             </div>
           )}
@@ -245,12 +245,17 @@ export function BodyTab({
             <>
               <h2 className="text-xl font-semibold">Sets this week</h2>
               {MUSCLE_ORDER.every((id) => muscles.sets[id] === 0) ? (
-                <p className="text-sm text-[#a9cdd8]">No gym sets logged this week. Log a gym session on Training to fill this list.</p>
+                <p className="text-sm text-[#a9cdd8]">No strength sets logged this week. Log a session with exercises to fill this list.</p>
               ) : (
                 <div className="flex flex-col gap-0.5">
-                  {MUSCLE_ORDER.map((id) => (
+                  {muscles.moreFocus && muscles.lessFocus && (
+                    <p className="px-2.5 pb-1 text-sm text-[#a9cdd8]">
+                      More focus: {MUSCLE_LABELS[muscles.moreFocus]}. Less focus: {MUSCLE_LABELS[muscles.lessFocus]}.
+                    </p>
+                  )}
+                  {MUSCLE_ORDER.filter((id) => id !== 'other' || muscles.sets.other > 0).map((id) => (
                     <button key={id} type="button" aria-pressed={region === id} onClick={() => setRegion(id)} className="flex min-h-[50px] flex-col justify-center gap-1.5 rounded-md px-2.5 py-1 text-left" style={{ background: region === id ? '#0f4a5b' : 'transparent' }}>
-                      <span className="flex justify-between"><span>{id}</span><span className="text-lg tabular-nums">{muscles.sets[id]}</span></span>
+                      <span className="flex justify-between"><span>{MUSCLE_LABELS[id]}</span><span className="text-lg tabular-nums">{formatSetCount(muscles.sets[id])}</span></span>
                       <span className="block h-[5px] bg-[#124a5b]"><span className="block h-[5px] bg-[#6fdcf5]" style={{ width: `${(muscles.sets[id] / maxSets) * 100}%` }} /></span>
                     </button>
                   ))}

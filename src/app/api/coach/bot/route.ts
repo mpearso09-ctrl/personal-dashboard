@@ -8,6 +8,14 @@ import {
   listCoachFood,
   removeCoachFood,
 } from '@/lib/coach-food';
+import {
+  COACH_WORKOUT_USAGE,
+  coachWorkoutDate,
+  listCoachWorkouts,
+  logCoachWorkout,
+  mergeCoachWorkouts,
+  wantsWorkoutList,
+} from '@/lib/coach-workout';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -30,6 +38,16 @@ export const maxDuration = 60;
  * Soft-remove one entry. Sets removed_at and removed_reason. Does not delete the row.
  * POST {"action":"remove","id":"<uuid>","reason":"duplicate"}
  * → {"ok":true,"id":"<uuid>","removed_at":"...","removed_reason":"duplicate"}
+ *
+ * Log a workout. exercises is optional and backward compatible.
+ * POST {"action":"log_workout","type":"gym","duration_min":25,"notes":"...","exercises":[...]}
+ *
+ * List that day's sessions (removed rows left out):
+ * POST {"action":"list_workouts","date":"YYYY-MM-DD"}
+ * or {"action":"list","kind":"workouts","date":"YYYY-MM-DD"}
+ *
+ * Merge a coach-logged session into a synced Fitbit row, then soft-remove the coach row:
+ * POST {"action":"merge_workouts","coach_session_id":"<uuid>","synced_session_id":"<uuid>"}
  */
 async function ownerOf(request: Request) {
   const auth = request.headers.get('authorization') ?? '';
@@ -57,9 +75,21 @@ export async function POST(request: Request) {
   if (action) {
     try {
       if (action === 'list') {
+        if (wantsWorkoutList(body)) {
+          const date = coachWorkoutDate(body.date);
+          if ('error' in date) return NextResponse.json({ error: date.error }, { status: 400 });
+          const result = await listCoachWorkouts(owner.admin, owner.userId, date.date);
+          return NextResponse.json(result.body, { status: result.status });
+        }
         const date = coachFoodDate(body.date);
         if ('error' in date) return NextResponse.json({ error: date.error }, { status: 400 });
         const result = await listCoachFood(owner.admin, owner.userId, date.date);
+        return NextResponse.json(result.body, { status: result.status });
+      }
+      if (action === 'list_workouts') {
+        const date = coachWorkoutDate(body.date);
+        if ('error' in date) return NextResponse.json({ error: date.error }, { status: 400 });
+        const result = await listCoachWorkouts(owner.admin, owner.userId, date.date);
         return NextResponse.json(result.body, { status: result.status });
       }
       if (action === 'edit') {
@@ -70,10 +100,18 @@ export async function POST(request: Request) {
         const result = await removeCoachFood(owner.admin, owner.userId, body);
         return NextResponse.json(result.body, { status: result.status });
       }
-      return NextResponse.json({ error: 'Unknown action. Use list, edit, remove, or send {"message":"..."}.' }, { status: 400 });
+      if (action === 'log_workout') {
+        const result = await logCoachWorkout(owner.admin, owner.userId, body);
+        return NextResponse.json(result.body, { status: result.status });
+      }
+      if (action === 'merge_workouts') {
+        const result = await mergeCoachWorkouts(owner.admin, owner.userId, body);
+        return NextResponse.json(result.body, { status: result.status });
+      }
+      return NextResponse.json({ error: 'Unknown action. Use list, edit, remove, log_workout, list_workouts, merge_workouts, or send {"message":"..."}.' }, { status: 400 });
     } catch (err) {
-      console.error('coach food action failed', err instanceof Error ? err.message : err);
-      return NextResponse.json({ error: 'Could not update the food log.' }, { status: 502 });
+      console.error('coach action failed', err instanceof Error ? err.message : err);
+      return NextResponse.json({ error: 'Could not update the coach log.' }, { status: 502 });
     }
   }
   const message = typeof body.message === 'string' ? body.message.trim() : '';
@@ -92,6 +130,6 @@ export async function GET(request: Request) {
   if (!owner) return NextResponse.json({ error: 'Invalid or missing bot key.' }, { status: 401 });
   return NextResponse.json({
     ok: true,
-    usage: `POST {"message": "what you want logged or asked"} with this same Authorization header. ${COACH_FOOD_USAGE}`,
+    usage: `POST {"message": "what you want logged or asked"} with this same Authorization header. ${COACH_FOOD_USAGE} ${COACH_WORKOUT_USAGE}`,
   });
 }

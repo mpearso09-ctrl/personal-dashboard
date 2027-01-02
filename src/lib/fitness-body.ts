@@ -1,63 +1,114 @@
 import type { FitnessDaily, FitnessGoals, TrainingSession } from './types.ts';
 import { getWeekStart, shiftDate } from './utils.ts';
+import {
+  MUSCLE_GROUPS,
+  normalizeExerciseName,
+  resolveMuscleGroups,
+  weeklyMuscleVolume,
+  type MuscleGroup,
+} from './fitness/muscle-groups.ts';
+import { keepActiveSessions } from './training-sessions.ts';
 
-export type MuscleId = 'Chest' | 'Shoulders' | 'Arms' | 'Core' | 'Back' | 'Glutes' | 'Legs' | 'Calves';
+export type MuscleId = MuscleGroup;
 
-export const MUSCLE_ORDER: MuscleId[] = ['Chest', 'Shoulders', 'Arms', 'Core', 'Back', 'Glutes', 'Legs', 'Calves'];
+export const MUSCLE_ORDER: MuscleId[] = [...MUSCLE_GROUPS];
 
-const EXERCISE_MUSCLES: { match: RegExp; muscles: MuscleId[] }[] = [
-  { match: /bench/i, muscles: ['Chest'] },
-  { match: /overhead|shoulder|ohp/i, muscles: ['Shoulders'] },
-  { match: /curl|tricep|arm/i, muscles: ['Arms'] },
-  { match: /crunch|plank|core|ab /i, muscles: ['Core'] },
-  { match: /pulldown|row|pull-?up|lat /i, muscles: ['Back'] },
-  { match: /squat|lunge|leg press|deadlift/i, muscles: ['Legs', 'Glutes'] },
-  { match: /calf|calves/i, muscles: ['Calves'] },
-  { match: /glute|hip thrust/i, muscles: ['Glutes'] },
-];
+export const MUSCLE_LABELS: Record<MuscleId, string> = {
+  chest: 'Chest',
+  back: 'Back',
+  shoulders: 'Shoulders',
+  biceps: 'Biceps',
+  triceps: 'Triceps',
+  core: 'Core',
+  glutes: 'Glutes',
+  quads: 'Quads',
+  hamstrings: 'Hamstrings',
+  calves: 'Calves',
+  other: 'Other',
+};
 
-export function musclesForExercise(name: string): MuscleId[] {
-  const hit = EXERCISE_MUSCLES.find((row) => row.match.test(name));
-  return hit?.muscles ?? [];
+function hasExercises(session: TrainingSession): boolean {
+  return Array.isArray(session.exercises) && session.exercises.length > 0;
+}
+
+/**
+ * Older sessions with no exercise rows: parse a known lift name and an explicit
+ * set count from notes. A name with no set count is left out.
+ */
+function fallbackExercisesFromNotes(session: TrainingSession): {
+  name: string;
+  sets: { reps: number; weight_lb: number }[];
+  muscle_groups: { group: MuscleGroup; role: 'primary' | 'secondary' }[];
+}[] {
+  const text = [session.notes, session.coach_notes].filter(Boolean).join(' · ');
+  if (!text.trim()) return [];
+  const hit = resolveMuscleGroups(text);
+  const named = hit.known ? hit : knownNameInText(text);
+  if (!named?.known) return [];
+  const counted = text.match(/(\d+)\s*(?:x|×)\s*\d+/i) ?? text.match(/(\d+)\s*sets?\b/i);
+  const setCount = counted ? Number(counted[1]) : 0;
+  if (!Number.isFinite(setCount) || setCount <= 0) return [];
+  const repsHit = text.match(/(?:x|×)\s*(\d+)/i);
+  const reps = repsHit ? Number(repsHit[1]) : 1;
+  return [{
+    name: text,
+    sets: Array.from({ length: setCount }, () => ({ reps: Number.isFinite(reps) && reps > 0 ? reps : 1, weight_lb: 0 })),
+    muscle_groups: named.groups,
+  }];
+}
+
+function knownNameInText(text: string) {
+  const normalized = normalizeExerciseName(text);
+  const words = normalized.split(' ');
+  for (let len = Math.min(4, words.length); len >= 1; len--) {
+    for (let i = 0; i <= words.length - len; i++) {
+      const slice = words.slice(i, i + len).join(' ');
+      const hit = resolveMuscleGroups(slice);
+      if (hit.known) return hit;
+    }
+  }
+  return null;
+}
+
+export function weekSessionsForVolume(sessions: TrainingSession[], today: string): TrainingSession[] {
+  const monday = getWeekStart(today);
+  const sunday = shiftDate(monday, 6);
+  return keepActiveSessions(sessions).filter((session) => session.date >= monday && session.date <= sunday);
 }
 
 export function weekMuscleSets(sessions: TrainingSession[], today: string): {
   sets: Record<MuscleId, number>;
   detail: Record<MuscleId, string>;
+  moreFocus: MuscleId | null;
+  lessFocus: MuscleId | null;
 } {
-  const monday = getWeekStart(today);
-  const sunday = shiftDate(monday, 6);
-  const sets = Object.fromEntries(MUSCLE_ORDER.map((id) => [id, 0])) as Record<MuscleId, number>;
-  const last: Record<MuscleId, { name: string; sets: number; reps: number; weight: number | null; date: string } | null> =
-    Object.fromEntries(MUSCLE_ORDER.map((id) => [id, null])) as Record<MuscleId, null>;
+  const week = weekSessionsForVolume(sessions, today);
+  const structured = week.filter(hasExercises);
+  const older = week.filter((session) => !hasExercises(session));
+  const volume = weeklyMuscleVolume([
+    ...structured,
+    ...older.flatMap((session) => {
+      const parsed = fallbackExercisesFromNotes(session);
+      return parsed.length ? [{ exercises: parsed }] : [];
+    }),
+  ]);
 
-  for (const session of sessions) {
-    if (session.date < monday || session.date > sunday || session.type !== 'gym') continue;
-    for (const exercise of session.exercises ?? []) {
-      const done = exercise.done.filter(Boolean).length;
-      if (!done) continue;
-      for (const muscle of musclesForExercise(exercise.name)) {
-        sets[muscle] += done;
-        last[muscle] = {
-          name: exercise.name,
-          sets: done,
-          reps: exercise.target_reps,
-          weight: exercise.weight,
-          date: session.date,
-        };
-      }
-    }
-  }
+  const sets = Object.fromEntries(MUSCLE_ORDER.map((id) => [id, volume[id].sets])) as Record<MuscleId, number>;
+  const ranked = MUSCLE_ORDER.filter((id) => id !== 'other');
+  const values = ranked.map((id) => sets[id]);
+  const max = Math.max(0, ...values);
+  const min = Math.min(...values);
+  const moreFocus = max > 0 && min < max ? ranked.find((id) => sets[id] === min) ?? null : null;
+  const lessFocus = max > 0 && min < max ? [...ranked].reverse().find((id) => sets[id] === max) ?? null : null;
 
   const detail = Object.fromEntries(MUSCLE_ORDER.map((id) => {
-    const row = last[id];
-    if (!row) return [id, sets[id] ? `${sets[id]} sets this week` : 'No logged sets this week'];
-    const load = row.weight != null ? ` at ${row.weight} lb` : '';
-    const when = new Date(row.date + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' });
-    return [id, `${row.name}, ${row.sets} × ${row.reps}${load}. Last logged ${when}.`];
+    const count = sets[id];
+    if (!count) return [id, 'No logged sets this week'];
+    const label = count === 1 ? '1 set' : `${Number.isInteger(count) ? count : count.toFixed(1)} sets`;
+    return [id, `${label} this week`];
   })) as Record<MuscleId, string>;
 
-  return { sets, detail };
+  return { sets, detail, moreFocus, lessFocus };
 }
 
 export function latestOnOrBefore(history: FitnessDaily[], date: string, field: keyof FitnessDaily): FitnessDaily | null {
@@ -91,4 +142,8 @@ export function goalForRings(goals: FitnessGoals | null, plan?: { calories: numb
     calories: plan?.calories ?? goals?.calories_max ?? null,
     sleep: goals?.sleep_min ?? null,
   };
+}
+
+export function formatSetCount(count: number): string {
+  return Number.isInteger(count) ? String(count) : count.toFixed(1);
 }

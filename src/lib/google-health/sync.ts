@@ -44,6 +44,7 @@ import {
 } from './parse';
 import { buildFitbitReportHtml, type ReportMetrics } from './report';
 import { activeNutritionItemsQuery, nutritionEmailHtml, nutritionItemsFromRows, normalizeSettings } from '@/lib/nutrition';
+import { keepActiveSessions } from '@/lib/training-sessions';
 
 type TokenRow = {
   user_id: string;
@@ -468,6 +469,8 @@ async function saveSessions(admin: SupabaseClient, userId: string, sessions: Imp
   if (error) throw new Error(error.message);
   const bySource = new Map((existing ?? []).map((row) => [row.source_id as string, row.id as string]));
   for (const session of sessions) {
+    // Duration, HR, type, and date come from Fitbit. Never write exercises,
+    // notes, or coach_notes here: a coach merge stores those on this row.
     const payload = {
       date: session.date,
       type: session.type,
@@ -548,16 +551,16 @@ async function sendReport(
   };
   const { data: sessions } = await admin
     .from('training_sessions')
-    .select('date, type, duration_min, distance_km, avg_hr, notes, source')
+    .select('*')
     .eq('user_id', userId)
     .in('date', [input.yesterday, input.today]);
-  const workouts = (sessions ?? []).map((session) => ({
+  const workouts = keepActiveSessions(sessions ?? []).map((session) => ({
     date: session.date as string,
     type: session.type as string,
     duration_min: num(session.duration_min),
     distance_km: num(session.distance_km),
     avg_hr: num(session.avg_hr),
-    notes: (session.notes as string | null) ?? null,
+    notes: ((session.coach_notes as string | null) || (session.notes as string | null)) ?? null,
     source: (session.source as string | null) ?? null,
   }));
   const nutritionHtml = await yesterdayNutritionHtml(admin, userId, input.yesterday);

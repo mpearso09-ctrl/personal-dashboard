@@ -11,6 +11,7 @@ import {
 } from '@/lib/challenge-plan';
 import { syncGoalsFromPlan, type Challenge, type ChallengeTemplate, type PlanVersion } from '@/lib/challenge-data';
 import { HelpButton } from './help-button';
+import { keepActiveSessions } from '@/lib/training-sessions';
 import { Target, ChevronLeft, ChevronRight, Check, AlertTriangle, Plus, Trash2 } from 'lucide-react';
 
 type Step = 0 | 1 | 2;
@@ -114,7 +115,7 @@ export function ChallengeSetup({
       const since42 = addDays(today, -42), since28 = addDays(today, -28);
       const [{ data: daily }, { data: sess }, { data: prof }] = await Promise.all([
         supabase.from('fitness_daily').select('date, weight_lbs, calories_consumed').eq('user_id', userId).gte('date', since42).order('date'),
-        supabase.from('training_sessions').select('date, type, duration_min, distance_km').eq('user_id', userId).gte('date', since42),
+        supabase.from('training_sessions').select('*').eq('user_id', userId).gte('date', since42),
         supabase.from('plan_versions').select('baseline').eq('user_id', userId).order('created_at', { ascending: false }).limit(1),
       ]);
       const notes: string[] = [];
@@ -129,7 +130,7 @@ export function ChallengeSetup({
       if (tr != null) { setTrend(tr.toFixed(2)); notes.push('weight trend'); }
       const cals = rows.filter((r) => r.date >= since28 && r.calories_consumed != null && Number(r.calories_consumed) > 0).map((r) => Number(r.calories_consumed));
       if (cals.length >= 10) { setIntake(String(Math.round(cals.reduce((a, b) => a + b, 0) / cals.length))); notes.push(`average intake (${cals.length} days)`); }
-      const sessions = (sess ?? []) as { date: string; type: string; duration_min: number | null; distance_km: number | null }[];
+      const sessions = keepActiveSessions((sess ?? []) as { date: string; type: string; duration_min: number | null; distance_km: number | null; removed_at?: string | null }[]);
       if (sessions.length) {
         const count = (t: string) => sessions.filter((x) => x.type === t).length;
         setRecentTraining(`Last 6 weeks: ${count('crossfit')} CrossFit, ${count('gym')} gym, ${count('run')} runs, ${count('walk')} walks`);
