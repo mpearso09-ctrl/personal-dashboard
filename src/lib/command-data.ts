@@ -43,12 +43,12 @@ export async function snapshot(uid: string, db = createClient()) {
       .order('due_date'),
     db
       .from('brain_items')
-      .select('title,project,source,updated_at')
+      .select('title,project,source,updated_at,kind,due_by')
       .eq('user_id', uid)
       .eq('active', true)
       .eq('done', false)
       .order('updated_at', { ascending: false })
-      .limit(30),
+      .limit(300),
     db
       .from('insights_activities')
       .select('*')
@@ -100,7 +100,7 @@ export async function snapshot(uid: string, db = createClient()) {
       .limit(1),
     db
       .from('bot_time_saved')
-      .select('minutes_saved')
+      .select('minutes_saved,bot,count')
       .eq('user_id', uid)
       .is('removed_at', null)
       .gte('activity_date', shift(today, -29))
@@ -206,7 +206,7 @@ export async function snapshot(uid: string, db = createClient()) {
   );
   const items = assets.data || [],
     all = values.data || [];
-  const net = [...new Set<string>(all.map((x) => x.month))]
+  const netHistory = [...new Set<string>(all.map((x) => x.month))]
     .filter((m) => m <= today)
     .map((month) => {
       const points = items.map((x) =>
@@ -224,8 +224,8 @@ export async function snapshot(uid: string, db = createClient()) {
           0,
         ),
       };
-    })
-    .find((x) => items.length && x.count === items.length);
+    });
+  const net = netHistory.find((x) => items.length && x.count === items.length);
   const feeds = [
     ...['grok', 'claude', 'openai', 'calendar', 'nextcloud'].map((k, i) => ({
       name: ['Grok', 'Claude', 'ChatGPT', 'Calendar', 'Nextcloud'][i],
@@ -288,10 +288,20 @@ export async function snapshot(uid: string, db = createClient()) {
     errors,
     feeds,
     net,
+    netHistory,
+    assetCount: items.length,
     groceries,
     days,
     totals,
     hasPrompts: days.some((x) => x.prompts !== null),
+    botStats: Array.from(
+      new Set<string>(bots.data?.map((b) => b.bot) || []),
+    ).map((name) => ({
+      name,
+      minutes: bots
+        .data!.filter((b) => b.bot === name)
+        .reduce((n, b) => n + Number(b.minutes_saved), 0),
+    })),
     botMinutes: bots.data?.reduce((a, b) => a + Number(b.minutes_saved), 0),
     tasks: tasks.data || [],
     brain: brain.data || [],

@@ -29,7 +29,6 @@ function isItemActive(pathname: string, href: string): boolean {
 }
 
 const navItems = [
-  { href: '/command', label: 'Command centre', icon: Brain, ownerOnly: true },
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/brain', label: 'Brain', icon: Brain },
   { href: '/tasks', label: 'Tasks', icon: ListTodo },
@@ -153,3 +152,4 @@ export function Sidebar() {
     </>
   );
 }
+

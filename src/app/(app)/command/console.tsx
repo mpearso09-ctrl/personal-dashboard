@@ -16,9 +16,24 @@ import {
   shift,
 } from '@/lib/command';
 import './command.css';
-type Data = Awaited<ReturnType<typeof snapshot>> & {
-  voice: 'ready' | 'missing' | 'unknown';
-};
+import {
+  Panels,
+  menus,
+  extraTabs,
+  usePanels,
+  labelOf,
+  recordPath,
+  type Data,
+} from './panels';
+import { readPortfolio } from '@/lib/pearson-data';
+import {
+  AudioLines,
+  Mic,
+  Play,
+  RefreshCw,
+  SlidersHorizontal,
+  Square,
+} from 'lucide-react';
 const testLine =
   'Good morning, Mike. Your first task is to review last month’s forecast. Shall we start with the figures?';
 const choices = {
@@ -37,23 +52,24 @@ function preferredVoice(): VoiceName {
 }
 const cash = (n: number) =>
   n.toLocaleString('en-CA', { currency: 'CAD', style: 'currency' });
-const tabs = [
-  'Decisions',
-  'Training',
-  'Groceries',
-  'Forecast',
-  'AI return',
-  'Brain',
-  'Connections',
-  'Approvals',
-];
 const scopes: Record<string, string[]> = {
-  Overview: tabs,
-  Fitness: ['Training'],
-  Finance: ['Groceries', 'Forecast'],
-  Insights: ['AI return', 'Connections'],
-  Brain: ['Brain'],
-  Tasks: ['Decisions', 'Approvals'],
+  Overview: [
+    'Today',
+    'Vitals',
+    'Training',
+    'Nutrition',
+    'Cash flow',
+    'Accounts',
+    'Work hours',
+    'Priorities',
+    'Connections',
+    'Approvals',
+  ],
+  Fitness: ['Vitals', 'Training', 'Nutrition', 'Recovery'],
+  Finance: ['Cash flow', 'Budget', 'Reimbursements', 'Accounts', 'Net worth'],
+  Brain: ['Neural map', 'Knowledge', 'Action items'],
+  Insights: ['Work hours', 'Prompts', 'AI return', 'Connections'],
+  Tasks: ['Priorities', 'Approvals'],
 };
 function Chart({ numbers, labels }: { numbers: number[]; labels: string[] }) {
   const max = Math.max(1, ...numbers.map(Math.abs));
@@ -103,55 +119,21 @@ function Anatomy({
     </div>
   );
 }
-export function SectionBrief() {
-  const path = usePathname(),
-    { user } = useAuth();
-  const [open, setOpen] = useState('');
-  const name = (
-    {
-      dashboard: 'Overview',
-      fitness: 'Fitness',
-      finance: 'Finance',
-      insights: 'Insights',
-      brain: 'Brain',
-      tasks: 'Tasks',
-    } as Record<string, string>
-  )[path.split('/')[1]];
-  if (!user || !isInsightsOwner(user.id) || !name) return null;
-  return (
-    <div className="mb-4">
-      <div className="flex justify-between gap-3 text-sm">
-        <button
-          className="rounded-lg border border-cyan-700 px-3 py-2"
-          onClick={() => setOpen(open === path ? '' : path)}
-        >
-          {open === path
-            ? 'Close briefing'
-            : '▶ ' + (name === 'Overview' ? 'Morning' : name) + ' briefing'}
-        </button>
-        <Link className="py-2" href="/command">
-          Command centre →
-        </Link>
-      </div>
-      {open === path && (
-        <Workspace key={user.id + path} uid={user.id} scope={name} />
-      )}
-    </div>
-  );
-}
-export default function Command() {
-  const { user, loading } = useAuth();
-  if (loading) return <p>Checking access…</p>;
-  if (!user || !isInsightsOwner(user.id))
-    return <p>Personal workspace unavailable.</p>;
-  return <Workspace key={user.id} uid={user.id} />;
-}
-function Workspace({ uid, scope }: { uid: string; scope?: string }) {
+export function Workspace({
+  uid,
+  scope,
+  initial,
+}: {
+  uid: string;
+  scope: string;
+  initial: string;
+}) {
   const [data, set] = useState<Data>(),
     [version, reload] = useState(0),
     [error, fail] = useState('');
   useEffect(() => {
     let active = true;
+    fail('');
     const voice = fetch('/api/command?voice=1', { cache: 'no-store' })
       .then(async (r) =>
         r.ok
@@ -161,9 +143,16 @@ function Workspace({ uid, scope }: { uid: string; scope?: string }) {
           : ('unknown' as const),
       )
       .catch(() => 'unknown' as const);
-    Promise.all([snapshot(uid), voice])
-      .then(([d, status]) => {
-        if (active) set({ ...d, voice: status });
+    Promise.all([
+      snapshot(uid),
+      voice,
+      readPortfolio(
+        uid,
+        new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Halifax' }),
+      ),
+    ])
+      .then(([d, status, extra]) => {
+        if (active) set({ ...d, voice: status, extra });
       })
       .catch(() => {
         if (active) fail('Could not load the dashboard.');
@@ -174,20 +163,25 @@ function Workspace({ uid, scope }: { uid: string; scope?: string }) {
   }, [uid, version]);
   return (
     <div className="pearson">
-      {error ||
-        (!data ? (
-          'Reading your dashboard…'
-        ) : (
-          <Console
-            scope={version === 0 ? scope : undefined}
-            key={version}
-            d={data}
-            refresh={() => {
-              set(undefined);
-              reload((v) => v + 1);
-            }}
-          />
-        ))}
+      {error ? (
+        <div role="alert">
+          {error}
+          <button onClick={() => reload((n) => n + 1)}>Retry</button>
+        </div>
+      ) : !data ? (
+        'Reading your dashboard…'
+      ) : (
+        <Console
+          scope={scope}
+          initial={initial}
+          key={scope + version}
+          d={data}
+          refresh={() => {
+            set(undefined);
+            reload((v) => v + 1);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -195,13 +189,19 @@ function Console({
   d,
   refresh,
   scope,
+  initial,
 }: {
   d: Data;
   refresh: () => void;
-  scope?: string;
+  scope: string;
+  initial: string;
 }) {
   const [base, baseline] = useState(d.net ? String(d.net.value) : '');
-  const [tab, view] = useState(scope ? scopes[scope][0] : 'Decisions'),
+  const controls = usePanels(d);
+  const [options, settings] = useState(initial === 'Voice'),
+    [asking, showAsk] = useState(false);
+  const tabs = menus[scope];
+  const [tab, view] = useState(tabs.includes(initial) ? initial : tabs[0]),
     [period, range] = useState(0),
     [pick, select] = useState(-1),
     [deposit, save] = useState(500),
@@ -221,6 +221,7 @@ function Console({
       }
     }),
     [speaking, mark] = useState(''),
+    [caption, setCaption] = useState(''),
     [busy, lock] = useState(false),
     [voice, choose] = useState<VoiceName>(preferredVoice),
     [speed, pace] = useState(() => {
@@ -310,6 +311,7 @@ function Console({
             '.'
           : 'All regions reached the display target.';
   const notes: Record<string, string> = {
+    ...controls.notes,
     Decisions:
       d.tasks.length +
       ' open tasks, ' +
@@ -379,12 +381,35 @@ function Console({
     Brain: ['brain', 'briefs'],
     Approvals: ['reviews'],
   };
-  for (const key of tabs)
+  for (const key of Object.keys(notes))
     if (issues[key]?.some((k) => d.errors.includes(k)))
       notes[key] = 'Incomplete data. Refresh before relying on this section.';
+  useEffect(() => {
+    view(menus[scope].includes(initial) ? initial : menus[scope][0]);
+    settings(initial === 'Voice');
+  }, [initial, scope]);
   function go(k: string) {
+    if (!tabs.includes(k)) {
+      const area = Object.keys(menus).find((n) => menus[n].includes(k));
+      if (area) {
+        stop();
+        location.assign(
+          '/' +
+            (area === 'Overview' ? 'dashboard' : area.toLowerCase()) +
+            '?panel=' +
+            encodeURIComponent(k),
+        );
+        return;
+      }
+    }
     stop();
     view(k);
+    if (tabs.includes(k)) {
+      const dest = new URL(window.location.href);
+      if (k === tabs[0]) dest.searchParams.delete('panel');
+      else dest.searchParams.set('panel', k);
+      if (dest.href !== location.href) window.history.pushState(null, '', dest);
+    }
     answer('');
   }
   async function speak(
@@ -399,6 +424,7 @@ function Console({
       view(key);
       mark(key);
       const text = custom || notes[key];
+      setCaption(text);
       try {
         if (cloud) {
           const res = await fetch('/api/command', {
@@ -521,7 +547,23 @@ function Console({
   async function respond(q: string, spoken = false) {
     stop();
     const k =
-      classify(q) ||
+      (/net worth/i.test(q) && !/forecast|project/i.test(q)
+        ? 'Net worth'
+        : /budget/i.test(q)
+          ? 'Budget'
+          : /reimburse/i.test(q)
+            ? 'Reimbursements'
+            : /cash flow|inflow|outflow/i.test(q)
+              ? 'Cash flow'
+              : /account/i.test(q)
+                ? 'Accounts'
+                : /nutrition|protein|calories/i.test(q)
+                  ? 'Nutrition'
+                  : /sleep|recovery/i.test(q)
+                    ? 'Recovery'
+                    : /obsidian/i.test(q)
+                      ? 'Obsidian'
+                      : classify(q)) ||
       (/^(and|what about|how about|why|compare)/i.test(q) ? prior.current : '');
     if (k === 'Training') {
       const which = periods.findIndex((p) =>
@@ -572,7 +614,7 @@ function Console({
           facts: JSON.stringify({
             date: d.today,
             section: k || tab,
-            notes: k ? { [k]: notes[k] } : notes,
+            notes: k ? { [k]: notes[k] } : { [tab]: notes[tab] },
             workHours: k === 'AI return' ? d.hours : undefined,
             feeds: k === 'Connections' ? d.feeds : undefined,
             previousQuestion: previousQuestion.current.slice(0, 250),
@@ -623,11 +665,6 @@ function Console({
       lock(false);
     }
   }
-  useEffect(() => {
-    if (!scope) return;
-    const id = setTimeout(() => speak(scopes[scope]), 0);
-    return () => clearTimeout(id);
-  }, [scope]);
   const proposals = [
     ...(missing.length
       ? [['Check missing dashboard feeds', notes.Connections]]
@@ -637,505 +674,616 @@ function Console({
       ? [['Review overdue tasks', late.length + ' past due']]
       : []),
   ];
+  function playBrief() {
+    answer('');
+    settings(false);
+    showAsk(false);
+    void speak(scopes[scope]);
+  }
+  const anatomy = (
+    <Anatomy
+      colors={map.groups
+        .map((x) =>
+          x.color
+            .slice(1)
+            .match(/../g)!
+            .map((c) => parseInt(c, 16))
+            .join(','),
+        )
+        .join('|')}
+      tap={(i) => {
+        stop();
+        select(i);
+        view('Training');
+      }}
+    />
+  );
   return (
     <>
-      <div className="line">
-        <small>PEARSON / PERSONAL · {d.today} / HALIFAX</small>
-        <button onClick={refresh}>Refresh</button>
-      </div>
-      <h1>Command centre</h1>
-      {d.errors.length > 0 && (
-        <p role="alert">Missing or truncated data · {d.errors.join(', ')}</p>
-      )}
-      <section>
-        <div className="line">
-          <b>Morning briefing</b>
-          <button
-            aria-pressed={cloud}
-            onClick={() => {
-              answer('');
-              void speak([tab], testLine);
-            }}
-          >
-            ▶ Test voice
-          </button>
-          <button onClick={stop}>Stop</button>
-        </div>
-        <div className="line">
-          {cloud && (
-            <div style={{ width: '100%' }}>
-              <small>
-                BRITISH ENGLISH · Choose a voice to hear the same sample and
-                save your choice on this browser.
-              </small>
-              <div className="line">
-                {(Object.keys(choices) as VoiceName[]).map((name) => (
-                  <button
-                    key={name}
-                    aria-pressed={voice === name}
-                    onClick={() => {
-                      choose(name);
-                      try {
-                        localStorage.setItem('pearson-uk-voice', name);
-                      } catch {}
-                      answer('');
-                      void speak([tab], testLine, name);
-                    }}
-                  >
-                    ▶ {choices[name]}
-                    {name === voice ? ' ✓' : ''}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <small style={{ width: '100%' }}>
-            PLAY BRIEFING · Overview reads all sections
-          </small>
-          {Object.entries(scopes).map(([k, v]) => (
-            <button
-              key={k}
-              onClick={() => {
-                answer('');
-                speak(v);
-              }}
-            >
-              ▶ {k}
-            </button>
-          ))}
-        </div>
-        <label>
-          <input
-            type="checkbox"
-            checked={cloud}
-            disabled={d.voice !== 'ready'}
-            onChange={(e) => {
-              stop();
-              enable(e.target.checked);
-              try {
-                localStorage.setItem(
-                  'pearson-device-only',
-                  e.target.checked ? 'no' : 'yes',
-                );
-              } catch {
-                /* Session only */
-              }
-            }}
-          />{' '}
-          {cloud
-            ? 'OpenAI enabled · ' + choices[voice]
-            : d.voice === 'ready'
-              ? 'Use OpenAI'
-              : d.voice === 'missing'
-                ? 'OpenAI key missing from this deployment'
-                : 'OpenAI status unavailable · refresh to retry'}{' '}
-          · When enabled, sends briefing text or questions and dashboard
-          summaries for AI-generated speech and answers
-        </label>
-        <div className="line">
-          <small>
-            {speaking
-              ? 'Reading ' + speaking
-              : cloud
-                ? choices[voice] + ' · British English · AI voice'
-                : 'Device voice'}{' '}
-            · {speed}×
-          </small>
-          <input
-            aria-label="Reading speed"
-            type="range"
-            min=".8"
-            max="1.25"
-            step=".05"
-            value={speed}
-            onChange={(e) => {
-              pace(+e.target.value);
-              try {
-                localStorage.setItem('pearson-uk-speed', e.target.value);
-              } catch {}
-            }}
-          />
-        </div>
-        <form
-          className="line"
-          onSubmit={(e) => {
-            e.preventDefault();
-            respond(question);
-          }}
-        >
-          <input
-            required
-            maxLength={500}
-            aria-label="Ask your dashboard"
-            placeholder="What did I spend on groceries over the last three months?"
-            value={question}
-            onChange={(e) => ask(e.target.value)}
-          />
-          <button disabled={busy}>Ask</button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={listening ? stop : dictate}
-          >
-            {listening ? 'Cancel mic' : 'Speak'}
-          </button>
-          <small>
-            Speak uses browser dictation, which may send audio to your browser
-            provider. Dictated questions submit automatically.
-          </small>
-        </form>
-        {reply && (
-          <p role="status">
-            {reply} <button onClick={() => speak([tab], reply)}>Listen</button>
-          </p>
-        )}
-      </section>
-      <div className="line">
+      <div className="tabs8">
         {tabs.map((k) => (
           <button key={k} aria-pressed={tab === k} onClick={() => go(k)}>
-            {k}
+            {labelOf(k)}
           </button>
         ))}
+        <Link href={recordPath(scope, tab)}>
+          Manage {scope === 'Overview' ? 'dashboard' : scope.toLowerCase()} ↗
+        </Link>
       </div>
-      <section>
-        <div className="line">
-          <h2>{tab}</h2>
-          <button onClick={() => speak([tab])}>▶ Read this</button>
+      <div className="title8">
+        <h1>{scope}</h1>
+        <div className="controls8">
+          <small>{d.today}</small>
+          <button
+            title="Refresh dashboard"
+            aria-label="Refresh dashboard"
+            onClick={refresh}
+          >
+            <RefreshCw size={16} />
+          </button>
+          <button
+            title="Voice settings"
+            aria-label="Voice settings"
+            aria-pressed={options}
+            onClick={() => settings(!options)}
+          >
+            <SlidersHorizontal size={17} />
+          </button>
+          <button aria-pressed={asking} onClick={() => showAsk(!asking)}>
+            <AudioLines size={17} /> Ask
+          </button>
+          {speaking ? (
+            <button onClick={stop}>
+              <Square size={15} /> Stop
+            </button>
+          ) : (
+            <button className="launch8" onClick={playBrief}>
+              <Play size={14} /> {scope === 'Overview' ? 'Morning' : scope}{' '}
+              briefing
+            </button>
+          )}
         </div>
-        <p aria-live="polite">{notes[tab]}</p>
-        {tab === 'Decisions' && (
-          <>
-            <div className="metrics">
-              {[
-                ['Approvals', queue.length],
-                ['Connections', missing.length],
-                ['Training', map.sessions.length],
-              ].map(([k, n]) => (
-                <button key={k} onClick={() => go(String(k))}>
-                  {k}
-                  <strong>{n}</strong>
-                </button>
-              ))}
-            </div>
-            {proposals.map(([title, reason]) => (
-              <div className="line" key={title}>
-                <span>{title}</span>
-                <button disabled={busy} onClick={() => action(title, reason)}>
-                  Propose task
-                </button>
+      </div>
+      {controls.issues.length > 0 && (
+        <p role="alert">
+          Incomplete data · {[...new Set(controls.issues)].join(', ')}
+        </p>
+      )}
+      {options && (
+        <section className="opts8">
+          {' '}
+          <div className="line">
+            <b>Morning briefing</b>
+            <button
+              aria-pressed={cloud}
+              onClick={() => {
+                answer('');
+                void speak([tab], testLine);
+              }}
+            >
+              ▶ Test voice
+            </button>
+            <button onClick={stop}>Stop</button>
+          </div>
+          <div className="line">
+            {cloud && (
+              <div style={{ width: '100%' }}>
+                <small>
+                  BRITISH ENGLISH · Choose a voice to hear the same sample and
+                  save your choice on this browser.
+                </small>
+                <div className="line">
+                  {(Object.keys(choices) as VoiceName[]).map((name) => (
+                    <button
+                      key={name}
+                      aria-pressed={voice === name}
+                      onClick={() => {
+                        choose(name);
+                        try {
+                          localStorage.setItem('pearson-uk-voice', name);
+                        } catch {}
+                        answer('');
+                        void speak([tab], testLine, name);
+                      }}
+                    >
+                      ▶ {choices[name]}
+                      {name === voice ? ' ✓' : ''}
+                    </button>
+                  ))}
+                </div>
               </div>
+            )}
+          </div>
+          <label>
+            <input
+              type="checkbox"
+              checked={cloud}
+              disabled={d.voice !== 'ready'}
+              onChange={(e) => {
+                stop();
+                enable(e.target.checked);
+                try {
+                  localStorage.setItem(
+                    'pearson-device-only',
+                    e.target.checked ? 'no' : 'yes',
+                  );
+                } catch {
+                  /* Session only */
+                }
+              }}
+            />{' '}
+            {cloud
+              ? 'OpenAI enabled · ' + choices[voice]
+              : d.voice === 'ready'
+                ? 'Use OpenAI'
+                : d.voice === 'missing'
+                  ? 'OpenAI key missing from this deployment'
+                  : 'OpenAI status unavailable · refresh to retry'}{' '}
+            · When enabled, sends briefing text or questions and dashboard
+            summaries for AI-generated speech and answers
+          </label>
+          <div className="line">
+            <small>
+              {speaking
+                ? 'Reading ' + speaking
+                : cloud
+                  ? choices[voice] + ' · British English · AI voice'
+                  : 'Device voice'}{' '}
+              · {speed}×
+            </small>
+            <input
+              aria-label="Reading speed"
+              type="range"
+              min=".8"
+              max="1.25"
+              step=".05"
+              value={speed}
+              onChange={(e) => {
+                pace(+e.target.value);
+                try {
+                  localStorage.setItem('pearson-uk-speed', e.target.value);
+                } catch {}
+              }}
+            />
+          </div>
+        </section>
+      )}
+      {(asking || reply || listening) && (
+        <section className="ask8">
+          {' '}
+          <form
+            className="line"
+            onSubmit={(e) => {
+              e.preventDefault();
+              respond(question);
+            }}
+          >
+            <input
+              required
+              maxLength={500}
+              aria-label="Ask your dashboard"
+              placeholder="What did I spend on groceries over the last three months?"
+              value={question}
+              onChange={(e) => ask(e.target.value)}
+            />
+            <button disabled={busy}>Ask</button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={listening ? stop : dictate}
+            >
+              {listening ? 'Cancel mic' : 'Speak'}
+            </button>
+            <small>
+              Speak uses browser dictation, which may send audio to your browser
+              provider. Dictated questions submit automatically.
+            </small>
+          </form>
+          {reply && (
+            <p role="status">
+              {reply}{' '}
+              <button onClick={() => speak([tab], reply)}>Listen</button>
+            </p>
+          )}
+          <button
+            onClick={() => {
+              stop();
+              showAsk(false);
+              answer('');
+            }}
+          >
+            Close
+          </button>
+        </section>
+      )}
+      {speaking && (
+        <div className="speaking8">
+          <AudioLines size={22} />
+          <div>
+            <small>
+              {cloud ? choices[voice] + ' · AI voice' : 'Device voice'} /{' '}
+              {speaking}
+            </small>
+            <p>{caption}</p>
+          </div>
+        </div>
+      )}
+      {!tabs.includes(tab) && (
+        <button onClick={() => go(tabs[0])}>← Return to {scope}</button>
+      )}
+      {tab === 'Briefing' ? (
+        <div className="wide8">
+          <div>
+            {scopes.Overview.map((k) => (
+              <button key={k} className="chapter8" onClick={() => speak([k])}>
+                <b>▶ {k}</b>
+                <span>{notes[k]}</span>
+              </button>
             ))}
-            {d.tasks.slice(0, 4).map((x) => (
-              <div key={x.id} className="line">
-                {x.title}
-                <small>{x.due_date || 'Undated'}</small>
-              </div>
-            ))}
-            <a href="/tasks">Open Tasks →</a>
-          </>
-        )}
-        {tab === 'Training' && (
-          <>
-            <div className="line">
-              {periods.map((x, i) => (
-                <button
-                  key={x}
-                  aria-pressed={period === i}
-                  onClick={() => {
-                    stop();
-                    range(i);
-                    select(-1);
-                  }}
-                >
-                  {x}
-                </button>
-              ))}
-            </div>
-            <div className="metrics">
-              <div>
-                Sessions<strong>{map.sessions.length}</strong>
-              </div>
-              <div>
-                Logged minutes<strong>{minutes(map)}</strong>
-              </div>
-              <div>
-                Fully tagged
-                <strong>
-                  {map.sessions.length - map.missing} / {map.sessions.length}
-                </strong>
-              </div>
-            </div>
-            <div className="bodygrid">
-              <Anatomy
-                colors={map.groups
-                  .map((x) =>
-                    x.color
-                      .slice(1)
-                      .match(/../g)!
-                      .map((c) => parseInt(c, 16))
-                      .join(','),
-                  )
-                  .join('|')}
-                tap={(i) => select(pick === i ? -1 : i)}
-              />
-              <div>
-                <small>REGION / PRIMARY · TOTAL / WEIGHTED SETS</small>
-                {map.groups.map((x) => (
-                  <button
-                    key={x.i}
-                    className="region"
-                    aria-pressed={x.i === pick}
-                    onClick={() => select(pick === x.i ? -1 : x.i)}
-                  >
-                    <span style={{ color: x.color }}>● {x.name}</span>
-                    <span>
-                      {x.primary} · {x.total} / {x.volume}
-                    </span>
+          </div>
+          <aside>
+            <h2>Morning briefing</h2>
+            <p>
+              Read any chapter or follow the full briefing across your
+              dashboard.
+            </p>
+            <button className="launch8" onClick={playBrief}>
+              Play full briefing
+            </button>
+          </aside>
+        </div>
+      ) : extraTabs.includes(tab) ? (
+        <Panels
+          key={tab}
+          d={d}
+          controls={controls}
+          tab={tab}
+          go={go}
+          play={playBrief}
+          body={anatomy}
+          refresh={refresh}
+        />
+      ) : (
+        <section>
+          <div className="line">
+            <h2>{tab}</h2>
+            <button onClick={() => speak([tab])}>▶ Read this</button>
+          </div>
+          <p aria-live="polite">{notes[tab]}</p>
+          {tab === 'Decisions' && (
+            <>
+              <div className="metrics">
+                {[
+                  ['Approvals', queue.length],
+                  ['Connections', missing.length],
+                  ['Training', map.sessions.length],
+                ].map(([k, n]) => (
+                  <button key={k} onClick={() => go(String(k))}>
+                    {k}
+                    <strong>{n}</strong>
                   </button>
                 ))}
               </div>
-            </div>
-            <small>
-              Red · zero / Yellow · below {map.goal} / Cyan · reached / Green ·
-              ≥150% / Grey · unknown. Display target scales at two sessions per
-              week, rounded up. Supporting work counts half. This shows logged
-              exposure only.{' '}
-              {trend !== null
-                ? 'Last 7 days compared with the previous 7 · ' +
-                  (trend > 0 ? '+' : '') +
-                  trend +
-                  ' minutes.'
-                : 'Weekly time comparison needs two weeks of duration logs.'}
-            </small>
-            {map.sessions
-              .filter((s) => pick < 0 || s.hits[pick])
-              .map((s) => (
-                <details key={s.id}>
-                  <summary>
-                    {s.date} · {s.type} · {s.duration_min ?? '—'} min{' '}
-                    {s.unknown ? '· incomplete' : ''}
-                  </summary>
-                  {s.exercises?.map((m, i) => (
-                    <p key={i}>
-                      {m.name} · {Array.isArray(m.sets) ? m.sets.length : '—'}{' '}
-                      sets
-                    </p>
-                  ))}
-                  <small>
-                    {map.groups
-                      .filter((x) => s.hits[x.i])
-                      .map(
-                        (x) => x.name + (s.hits[x.i] < 1 ? ' (support)' : ''),
-                      )
-                      .join(', ') || 'No mapped exercises'}
-                  </small>
-                </details>
+              {proposals.map(([title, reason]) => (
+                <div className="line" key={title}>
+                  <span>{title}</span>
+                  <button disabled={busy} onClick={() => action(title, reason)}>
+                    Propose task
+                  </button>
+                </div>
               ))}
-            <a href="/fitness">Open Fitness →</a>
-          </>
-        )}
-        {tab === 'Groceries' && (
-          <>
-            <Chart
-              numbers={g.map((x) => x.sum || 0)}
-              labels={g.map((x) => x.d)}
-            />
-            {g.map((x) => (
-              <div className="line" key={x.d}>
-                {x.d} · {x.count} records
-                <b>{x.sum === null ? 'Unknown' : cash(x.sum)}</b>
-              </div>
-            ))}
-            <small>
-              Personal CAD · active non-transfer transactions · last three full
-              calendar months
-            </small>
-          </>
-        )}
-        {tab === 'Forecast' && (
-          <label>
-            Starting net worth CAD{' '}
-            <input
-              type="number"
-              placeholder="Enter verified amount"
-              value={base}
-              onChange={(e) => baseline(e.target.value)}
-            />
-          </label>
-        )}
-        {tab === 'Forecast' && base !== '' && (
-          <>
-            <Chart
-              numbers={forecast.filter((_, i) => i % 12 === 0)}
-              labels={['Base', 'Y1', 'Y2', 'Y3', 'Y4', 'Y5']}
-            />
-            <p>
-              Monthly savings {cash(deposit)}{' '}
-              <input
-                aria-label="Monthly savings"
-                type="range"
-                min="-5000"
-                max="15000"
-                step="100"
-                value={deposit}
-                onChange={(e) => save(+e.target.value)}
-              />
-            </p>
-            <p>
-              Annual rate {rate}%{' '}
-              <input
-                aria-label="Annual rate"
-                type="range"
-                min="-10"
-                max="12"
-                step=".5"
-                value={rate}
-                onChange={(e) => grow(+e.target.value)}
-              />
-            </p>
-            <small>
-              {d.net && +base === d.net.value
-                ? 'Complete snapshot ' +
-                  d.net.month +
-                  (d.net.estimated ? ' includes estimates' : '')
-                : 'Manual starting value'}
-              . Illustrative monthly compounding on total net worth, excluding
-              taxes and inflation.
-            </small>
-          </>
-        )}
-        {tab === 'AI return' && (
-          <>
-            <p>
-              {(d.hours.ai / 60).toFixed(1)} h AI-assisted work ·{' '}
-              {(d.hours.human / 60).toFixed(1)} h human-only work
-            </p>
-            <Chart
-              numbers={d.days.map((x) => x.savedMinutes)}
-              labels={d.days.map((_, i) => shift(d.today, i - 29))}
-            />
-            <p>
-              Daily estimated minutes saved · {t.tasks} completed ·{' '}
-              {(t.minutes / 60).toFixed(1)} hours involved ·{' '}
-              {d.botMinutes ?? '—'} separate bot minutes
-            </p>
-            <label>
-              Hourly value CAD{' '}
-              <input
-                type="number"
-                min="0"
-                value={value}
-                onChange={(e) => worth(Math.max(0, +e.target.value))}
-              />
-            </label>{' '}
-            <label>
-              30-day tool cost CAD{' '}
-              <input
-                type="number"
-                min="0"
-                value={cost}
-                onChange={(e) => fee(Math.max(0, +e.target.value))}
-              />
-            </label>
-            <p>
-              {cost && value
-                ? 'Estimated net value ' +
-                  cash(benefit - cost) +
-                  ' · ROI ' +
-                  Math.round(((benefit - cost) * 100) / cost) +
-                  '%'
-                : 'Enter both assumptions for estimated ROI.'}
-            </p>
-            <a href="/insights">Open Insights →</a>
-          </>
-        )}
-        {tab === 'Brain' && (
-          <>
-            {d.brain.map((x, i) => (
-              <div key={i} className="line">
-                {x.title}
-                <small>
-                  {x.project} · {x.source}
-                </small>
-              </div>
-            ))}
-            <a href="/brain">Open Brain →</a>
-          </>
-        )}
-        {tab === 'Connections' && (
-          <>
-            <small>
-              Latest activity day · recent means today or yesterday. No evidence
-              can mean inactivity. BTWB needs an explicit source tag.
-            </small>
-            {d.feeds.map((x) => (
-              <div className="line" key={x.name}>
-                {x.name}
-                <span>
-                  {x.date || '—'} ·{' '}
-                  <b
-                    style={{
-                      color: x.status === 'Recent' ? '#5cede0' : '#ffc965',
+              {d.tasks.slice(0, 4).map((x) => (
+                <div key={x.id} className="line">
+                  {x.title}
+                  <small>{x.due_date || 'Undated'}</small>
+                </div>
+              ))}
+              <a href="/tasks">Open Tasks →</a>
+            </>
+          )}
+          {tab === 'Training' && (
+            <>
+              <div className="line">
+                {periods.map((x, i) => (
+                  <button
+                    key={x}
+                    aria-pressed={period === i}
+                    onClick={() => {
+                      stop();
+                      range(i);
+                      select(-1);
                     }}
                   >
-                    {x.status}
-                  </b>
-                </span>
+                    {x}
+                  </button>
+                ))}
               </div>
-            ))}
-          </>
-        )}
-        {tab === 'Approvals' && (
-          <>
-            <p>
-              Approval adds one task to the shared household task list. No
-              external actions.
-            </p>
-            <form
-              className="line"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const title = String(
-                  new FormData(e.currentTarget).get('title'),
-                ).trim();
-                if (title) action(title, 'Personal request');
-              }}
-            >
-              <input
-                name="title"
-                required
-                maxLength={180}
-                placeholder="Propose a task"
+              <div className="metrics">
+                <div>
+                  Sessions<strong>{map.sessions.length}</strong>
+                </div>
+                <div>
+                  Logged minutes<strong>{minutes(map)}</strong>
+                </div>
+                <div>
+                  Fully tagged
+                  <strong>
+                    {map.sessions.length - map.missing} / {map.sessions.length}
+                  </strong>
+                </div>
+              </div>
+              <div className="bodygrid">
+                <Anatomy
+                  colors={map.groups
+                    .map((x) =>
+                      x.color
+                        .slice(1)
+                        .match(/../g)!
+                        .map((c) => parseInt(c, 16))
+                        .join(','),
+                    )
+                    .join('|')}
+                  tap={(i) => select(pick === i ? -1 : i)}
+                />
+                <div>
+                  <small>REGION / PRIMARY · TOTAL / WEIGHTED SETS</small>
+                  {map.groups.map((x) => (
+                    <button
+                      key={x.i}
+                      className="region"
+                      aria-pressed={x.i === pick}
+                      onClick={() => select(pick === x.i ? -1 : x.i)}
+                    >
+                      <span style={{ color: x.color }}>● {x.name}</span>
+                      <span>
+                        {x.primary} · {x.total} / {x.volume}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <small>
+                Red · zero / Yellow · below {map.goal} / Cyan · reached / Green
+                · ≥150% / Grey · unknown. Display target scales at two sessions
+                per week, rounded up. Supporting work counts half. This shows
+                logged exposure only.{' '}
+                {trend !== null
+                  ? 'Last 7 days compared with the previous 7 · ' +
+                    (trend > 0 ? '+' : '') +
+                    trend +
+                    ' minutes.'
+                  : 'Weekly time comparison needs two weeks of duration logs.'}
+              </small>
+              {map.sessions
+                .filter((s) => pick < 0 || s.hits[pick])
+                .map((s) => (
+                  <details key={s.id}>
+                    <summary>
+                      {s.date} · {s.type} · {s.duration_min ?? '—'} min{' '}
+                      {s.unknown ? '· incomplete' : ''}
+                    </summary>
+                    {s.exercises?.map((m, i) => (
+                      <p key={i}>
+                        {m.name} · {Array.isArray(m.sets) ? m.sets.length : '—'}{' '}
+                        sets
+                      </p>
+                    ))}
+                    <small>
+                      {map.groups
+                        .filter((x) => s.hits[x.i])
+                        .map(
+                          (x) => x.name + (s.hits[x.i] < 1 ? ' (support)' : ''),
+                        )
+                        .join(', ') || 'No mapped exercises'}
+                    </small>
+                  </details>
+                ))}
+              <a href="/fitness?records=1">Open Fitness →</a>
+            </>
+          )}
+          {tab === 'Groceries' && (
+            <>
+              <Chart
+                numbers={g.map((x) => x.sum || 0)}
+                labels={g.map((x) => x.d)}
               />
-              <button disabled={busy}>Queue</button>
-            </form>
-            {d.reviews.map((x) => (
-              <div key={x.id}>
-                <h3>{x.title}</h3>
-                <small>
-                  {x.reason} · {x.state}
-                </small>
-                {x.state === 'pending' && (
-                  <div className="line">
-                    <button
-                      disabled={busy}
-                      onClick={() => action('', '', x.id, true)}
+              {g.map((x) => (
+                <div className="line" key={x.d}>
+                  {x.d} · {x.count} records
+                  <b>{x.sum === null ? 'Unknown' : cash(x.sum)}</b>
+                </div>
+              ))}
+              <small>
+                Personal CAD · active non-transfer transactions · last three
+                full calendar months
+              </small>
+            </>
+          )}
+          {tab === 'Forecast' && (
+            <label>
+              Starting net worth CAD{' '}
+              <input
+                type="number"
+                placeholder="Enter verified amount"
+                value={base}
+                onChange={(e) => baseline(e.target.value)}
+              />
+            </label>
+          )}
+          {tab === 'Forecast' && base !== '' && (
+            <>
+              <Chart
+                numbers={forecast.filter((_, i) => i % 12 === 0)}
+                labels={['Base', 'Y1', 'Y2', 'Y3', 'Y4', 'Y5']}
+              />
+              <p>
+                Monthly savings {cash(deposit)}{' '}
+                <input
+                  aria-label="Monthly savings"
+                  type="range"
+                  min="-5000"
+                  max="15000"
+                  step="100"
+                  value={deposit}
+                  onChange={(e) => save(+e.target.value)}
+                />
+              </p>
+              <p>
+                Annual rate {rate}%{' '}
+                <input
+                  aria-label="Annual rate"
+                  type="range"
+                  min="-10"
+                  max="12"
+                  step=".5"
+                  value={rate}
+                  onChange={(e) => grow(+e.target.value)}
+                />
+              </p>
+              <small>
+                {d.net && +base === d.net.value
+                  ? 'Complete snapshot ' +
+                    d.net.month +
+                    (d.net.estimated ? ' includes estimates' : '')
+                  : 'Manual starting value'}
+                . Illustrative monthly compounding on total net worth, excluding
+                taxes and inflation.
+              </small>
+            </>
+          )}
+          {tab === 'AI return' && (
+            <>
+              <p>
+                {(d.hours.ai / 60).toFixed(1)} h AI-assisted work ·{' '}
+                {(d.hours.human / 60).toFixed(1)} h human-only work
+              </p>
+              <Chart
+                numbers={d.days.map((x) => x.savedMinutes)}
+                labels={d.days.map((_, i) => shift(d.today, i - 29))}
+              />
+              <p>
+                Daily estimated minutes saved · {t.tasks} completed ·{' '}
+                {(t.minutes / 60).toFixed(1)} hours involved ·{' '}
+                {d.botMinutes ?? '—'} separate bot minutes
+              </p>
+              <label>
+                Hourly value CAD{' '}
+                <input
+                  type="number"
+                  min="0"
+                  value={value}
+                  onChange={(e) => worth(Math.max(0, +e.target.value))}
+                />
+              </label>{' '}
+              <label>
+                30-day tool cost CAD{' '}
+                <input
+                  type="number"
+                  min="0"
+                  value={cost}
+                  onChange={(e) => fee(Math.max(0, +e.target.value))}
+                />
+              </label>
+              <p>
+                {cost && value
+                  ? 'Estimated net value ' +
+                    cash(benefit - cost) +
+                    ' · ROI ' +
+                    Math.round(((benefit - cost) * 100) / cost) +
+                    '%'
+                  : 'Enter both assumptions for estimated ROI.'}
+              </p>
+              <a href="/insights?records=1">Open Insights →</a>
+            </>
+          )}
+          {tab === 'Brain' && (
+            <>
+              {d.brain.map((x, i) => (
+                <div key={i} className="line">
+                  {x.title}
+                  <small>
+                    {x.project} · {x.source}
+                  </small>
+                </div>
+              ))}
+              <a href="/brain">Open Brain →</a>
+            </>
+          )}
+          {tab === 'Connections' && (
+            <>
+              <small>
+                Latest activity day · recent means today or yesterday. No
+                evidence can mean inactivity. BTWB needs an explicit source tag.
+              </small>
+              {d.feeds.map((x) => (
+                <div className="line" key={x.name}>
+                  {x.name}
+                  <span>
+                    {x.date || '—'} ·{' '}
+                    <b
+                      style={{
+                        color: x.status === 'Recent' ? '#5cede0' : '#ffc965',
+                      }}
                     >
-                      Approve & create task
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() => action('', '', x.id, false)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
-          </>
-        )}
-      </section>
+                      {x.status}
+                    </b>
+                  </span>
+                </div>
+              ))}
+            </>
+          )}
+          {tab === 'Approvals' && (
+            <>
+              <p>
+                Approval adds one task to the shared household task list. No
+                external actions.
+              </p>
+              <form
+                className="line"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const title = String(
+                    new FormData(e.currentTarget).get('title'),
+                  ).trim();
+                  if (title) action(title, 'Personal request');
+                }}
+              >
+                <input
+                  name="title"
+                  required
+                  maxLength={180}
+                  placeholder="Propose a task"
+                />
+                <button disabled={busy}>Queue</button>
+              </form>
+              {d.reviews.map((x) => (
+                <div key={x.id}>
+                  <h3>{x.title}</h3>
+                  <small>
+                    {x.reason} · {x.state}
+                  </small>
+                  {x.state === 'pending' && (
+                    <div className="line">
+                      <button
+                        disabled={busy}
+                        onClick={() => action('', '', x.id, true)}
+                      >
+                        Approve & create task
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => action('', '', x.id, false)}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+        </section>
+      )}
     </>
   );
 }

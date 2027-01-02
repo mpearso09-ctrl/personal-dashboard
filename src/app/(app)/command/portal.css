@@ -1,0 +1,765 @@
+@font-face {
+  font-family: Pearson;
+  src: url('/pearson-saira.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+.flight,
+.boot8 {
+  --ice: #63e5ff;
+  --edge: #1c3a50;
+  --mute: #92b2ca;
+  background:
+    radial-gradient(ellipse at 44% 33%, #0b203386, transparent 66%), #040b13;
+  color: #edf7ff;
+  min-height: 100dvh;
+  font:
+    15px/1.48 Pearson,
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+.boot8 {
+  padding: 12vh;
+  text-align: center;
+  letter-spacing: 3px;
+}
+.flight * {
+  box-sizing: border-box;
+}
+.flight main {
+  margin-left: 105px;
+  min-width: 0;
+}
+.flight a {
+  text-decoration: none;
+}
+.rail8,
+.rail8 nav,
+.rail8 a,
+.rail8 button,
+.check8,
+.emblem8 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+}
+.rail8 {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 105px;
+  background: #081420ee;
+  z-index: 40;
+  border-right: 1px solid var(--edge);
+  backdrop-filter: blur(20px);
+  overflow: auto;
+  justify-content: flex-start;
+}
+.rail8 nav {
+  gap: 5px;
+  width: 100%;
+  padding: 15px 0;
+}
+.rail8 a,
+.rail8 button {
+  min-height: 65px;
+  width: 83%;
+  gap: 5px;
+  border: 1px solid transparent;
+  color: #95adc2;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 12px;
+}
+.rail8 a:hover,
+.rail8 button:hover,
+.rail8 [aria-current] {
+  border-color: #215b75;
+  color: var(--ice);
+  background: linear-gradient(115deg, #0e374c, #0b1c2c);
+  box-shadow: inset 3px 0 #47ddff;
+}
+.rail8 button {
+  margin-top: auto;
+  margin-bottom: 14px;
+}
+.rail8 .emblem8 {
+  color: var(--ice);
+  min-height: 81px;
+  filter: drop-shadow(0 0 10px #35d4fa88);
+}
+.mast8,
+.controls8,
+.title8,
+.return8,
+.tabs8,
+.filters8,
+.quick8,
+.speaking8,
+.flight .launch8,
+.row8,
+.task8,
+.tile8 h3,
+.return8 a,
+.flight .controls8 button,
+.flight .acct8 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mast8 {
+  height: 69px;
+  padding: 0 2.6vw;
+  letter-spacing: 0.17em;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9fbad2;
+  border-bottom: 1px solid #163144;
+  background: #06111cee;
+}
+.mast8 b {
+  font-size: 18px;
+  color: #ebf8ff;
+  letter-spacing: 0.2em;
+}
+.mast8 span {
+  color: #427394;
+  margin: 0 10px;
+}
+.mast8 time {
+  margin-left: auto;
+  font:
+    13px ui-monospace,
+    monospace;
+  color: #c0d2df;
+  letter-spacing: 1px;
+}
+.mast8 time em {
+  font:
+    11px Pearson,
+    sans-serif;
+  letter-spacing: 0.1em;
+}
+.flight em {
+  font-style: normal;
+  color: var(--ice);
+}
+.mast8 > a {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 37px;
+  height: 37px;
+  border: 1px solid #305c78;
+  background: #102d41;
+  color: var(--ice);
+  letter-spacing: 0.04em;
+}
+.flight .pearson,
+.native8 {
+  padding: 0 2.6vw 46px;
+  max-width: 1840px;
+  margin: 0 auto;
+  background: none;
+  min-height: 0;
+  border-radius: 0;
+}
+.native8 {
+  padding-top: 20px;
+}
+.return8 {
+  justify-content: space-between;
+  padding: 10px 0 22px;
+  color: var(--ice);
+}
+.flight .pearson input,
+.flight .pearson select,
+.flight .pearson button {
+  font-family: inherit;
+  font-size: 14px;
+}
+.flight .pearson button {
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.flight .pearson button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.flight :focus-visible {
+  outline: 2px solid #78e8ff;
+  outline-offset: 3px;
+}
+.flight .pearson h1 {
+  font-weight: 540;
+  letter-spacing: -0.045em;
+  font-size: clamp(32px, 3vw, 49px);
+  line-height: 1.2;
+}
+.flight .pearson small {
+  color: var(--mute);
+  font:
+    13px/1.5 Pearson,
+    Arial,
+    sans-serif;
+}
+.tabs8 {
+  white-space: nowrap;
+  overflow: auto;
+  border-bottom: 1px solid var(--edge);
+  gap: clamp(15px, 2.1vw, 42px);
+  scrollbar-width: thin;
+}
+.flight .tabs8 button,
+.flight .tabs8 button[aria-pressed] {
+  padding: 19px 0 14px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--mute);
+  border-bottom: 2px solid transparent;
+  font-size: 15px;
+  font-weight: 500;
+}
+.flight .tabs8 button:hover,
+.flight .tabs8 button[aria-pressed='true'] {
+  border-color: var(--ice);
+  color: var(--ice);
+}
+.tabs8 a {
+  margin-left: auto;
+  font-size: 13px;
+}
+.title8 {
+  justify-content: space-between;
+  margin: 24px 0 21px;
+  flex-wrap: wrap;
+}
+.controls8,
+.filters8 {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filters8 {
+  margin: 0 0 16px;
+}
+.flight .controls8 button {
+  height: 39px;
+  gap: 7px;
+}
+.filters8 button {
+  text-transform: capitalize;
+}
+.filters8 select {
+  padding: 9px 22px 9px 12px;
+  border: 1px solid #23455f;
+  border-radius: 9px;
+  background: #091c2d;
+}
+.flight .pearson .launch8 {
+  color: #04101c;
+  background: linear-gradient(110deg, #73f0fa, #46c7ff);
+  font-weight: 650;
+  justify-content: center;
+  box-shadow: 0 0 22px #26cdea17;
+}
+.flight .launch8:hover {
+  filter: brightness(1.12);
+}
+.controls8 small {
+  margin-right: 9px;
+}
+.tiles8,
+.tri8,
+.wide8,
+.accounts8 {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+.tri8 {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.26fr) minmax(0, 1fr);
+}
+.wide8 {
+  grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr);
+}
+.accounts8 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.flight .card8,
+.flight .tile8,
+.flight .chapter8,
+.speaking8 {
+  display: block;
+  min-width: 0;
+  position: relative;
+  padding: clamp(16px, 1.5vw, 26px);
+  border-radius: 16px;
+  border: 1px solid var(--edge);
+  background: linear-gradient(135deg, #0d2234, #081521 80%);
+  overflow: hidden;
+  box-shadow: inset 0 1px #bbecff08;
+  color: #ecf7ff;
+}
+.flight .tile8 {
+  padding: 16px 19px;
+  isolation: isolate;
+}
+.flight .tile8:hover,
+.flight .chapter8:hover {
+  border-color: #3daace;
+  background: #10283c;
+}
+.flight .card8 h3,
+.flight .tile8 h3,
+.quick8 button span {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 550;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  color: #9ab7cd;
+  line-height: 1.6;
+}
+.tile8 h3,
+.row8 {
+  justify-content: space-between;
+}
+.tile8 h3 svg {
+  color: #62dfff;
+}
+.flight .tile8 strong {
+  font-size: clamp(24px, 2.4vw, 40px);
+  margin: 6px 0 0;
+  line-height: 1.32;
+  font-weight: 550;
+  color: #f1faff;
+}
+.flight .tile8 small {
+  font-size: 12px;
+}
+.spark8 {
+  height: 80px;
+  width: 100%;
+  margin: 23px 0 6px;
+}
+.tile8 .spark8 {
+  width: 37%;
+  height: 35%;
+  position: absolute;
+  bottom: 19%;
+  right: 6%;
+  opacity: 0.72;
+  z-index: -1;
+}
+.flight .card8 h2,
+.flight .wide8 h2 {
+  font-size: clamp(23px, 1.85vw, 33px);
+  font-weight: 550;
+  line-height: 1.26;
+  margin: 18px 0 10px;
+}
+.card8 p {
+  font-size: 15px;
+  color: #bdd1e3;
+}
+.card8 small,
+.quick8 small {
+  display: block;
+}
+.card8 a {
+  display: inline-block;
+  font-size: 14px;
+  margin-top: 15px;
+}
+.card8 input {
+  width: 100%;
+  margin-top: 14px;
+}
+.card8 > .launch8 {
+  margin: 14px 0 6px;
+  width: 100%;
+}
+.card8 > button:not(.acct8) {
+  margin-top: 12px;
+}
+.card8 > .launch8 + button {
+  width: 100%;
+  margin-top: 1px;
+  border: none;
+  background: none;
+  color: var(--ice);
+}
+.flight .core8 {
+  background:
+    radial-gradient(ellipse at 50% 46%, #0a3f5e77, transparent 65%),
+    linear-gradient(#12537c13 1px, transparent 1px),
+    linear-gradient(90deg, #12537c13 1px, transparent 1px), #061522;
+  background-size:
+    auto,
+    24px 24px,
+    24px 24px;
+  display: flex;
+  flex-direction: column;
+}
+.core8 > a {
+  align-self: center;
+}
+.orb8 {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 315px;
+}
+.flight .orb8 canvas {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+}
+.flight .orb8 button {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border-radius: 50%;
+  padding: 9px;
+}
+.wave8 {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 72px;
+  margin: 18px 0;
+}
+.wave8 i {
+  flex: 1;
+  background: #4de7ff;
+  box-shadow: 0 0 8px #37ceff77;
+  animation: pulse8 1.45s ease-in-out infinite alternate;
+  border-radius: 2px;
+}
+@keyframes pulse8 {
+  from {
+    transform: scaleY(0.27);
+    opacity: 0.55;
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+.quick8 {
+  gap: 16px;
+}
+.flight .quick8 button {
+  flex: 1;
+  display: flex;
+  padding: 17px 20px;
+  align-items: center;
+  text-align: left;
+  justify-content: space-between;
+  border-radius: 12px;
+  background: #091927;
+  border: 1px solid var(--edge);
+}
+.flight .quick8 button:hover {
+  border-color: #44c4f4;
+}
+.flight .quick8 small {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 14px;
+  color: #edf6ff;
+  margin-top: 4px;
+}
+.row8,
+.task8 {
+  font-size: 14px;
+  padding: 14px 0;
+  line-height: 1.45;
+  border-bottom: 1px solid #1a3346;
+}
+.row8 b {
+  font-weight: 500;
+  text-align: right;
+  min-width: 30%;
+}
+.task8 span {
+  flex: 1;
+}
+.task8 small {
+  min-width: 42px;
+  text-align: right;
+}
+.flight .task8 button,
+.check8 {
+  flex: none;
+  padding: 0;
+  border: 1px solid #3b7188;
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
+  background: #091520;
+}
+.flight .acct8 {
+  width: 100%;
+  padding: 13px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #1a3346;
+  border-radius: 0;
+  text-align: left;
+  font-size: 14px;
+}
+.acct8 span:nth-child(2) {
+  flex: 1;
+}
+.acct8 b {
+  text-align: right;
+  font-weight: 500;
+}
+.flight .acct8[aria-pressed='true'] .check8 {
+  background: var(--ice);
+  color: #082232;
+}
+.scroll8 {
+  max-height: 390px;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-right: 6px;
+}
+.meter8 {
+  height: 5px;
+  border-radius: 4px;
+  background: #1c384c;
+  overflow: hidden;
+}
+.meter8 i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #1b88e5, #6befff);
+}
+.river8 {
+  overflow: auto;
+}
+.river8 svg {
+  display: block;
+  width: 100%;
+  min-width: 530px;
+}
+.stream8,
+.ecg8 path {
+  animation: stream8 1.4s linear infinite;
+}
+@keyframes stream8 {
+  to {
+    stroke-dashoffset: -64;
+  }
+}
+.ecg8 {
+  display: block;
+  width: 100%;
+  height: 68px;
+  fill: none;
+  stroke: #ff7188;
+  stroke-width: 2;
+  stroke-dasharray: 340 22;
+}
+.dial8 {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-width: 220px;
+  aspect-ratio: 1;
+  margin: 18px auto;
+}
+.dial8 svg {
+  width: 100%;
+  fill: none;
+  stroke-width: 5;
+}
+.dial8 > div {
+  position: absolute;
+  text-align: center;
+}
+.flight .dial8 b {
+  font-size: clamp(20px, 2vw, 32px);
+  color: #eaf9ff;
+  font-weight: 530;
+  letter-spacing: -0.04em;
+}
+.flight .chapter8 {
+  width: 100%;
+  margin-bottom: 9px;
+  text-align: left;
+}
+.chapter8 b {
+  display: block;
+  margin-bottom: 7px;
+}
+.flight .speaking8 {
+  display: flex;
+  margin-bottom: 16px;
+  gap: 18px;
+  border-color: #287295;
+}
+.speaking8 svg {
+  flex: none;
+  color: var(--ice);
+}
+.flight .speaking8 p {
+  margin: 0;
+}
+.flight .pearson [role='alert'] {
+  color: #ffc182;
+}
+.flight .pearson .ask8,
+.flight .pearson .opts8 {
+  margin-top: 0;
+  padding: 16px 20px;
+}
+@media (max-width: 1100px) {
+  .tri8 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tri8 > .card8:last-child:nth-child(odd) {
+    grid-column: 1/-1;
+  }
+  .tiles8,
+  .accounts8 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wide8 {
+    grid-template-columns: 1fr;
+  }
+  .mast8 time em {
+    display: none;
+  }
+  .flight .tile8 strong {
+    font-size: 30px;
+  }
+}
+@media (max-width: 760px) {
+  .flight main {
+    margin: 0;
+    padding-bottom: 78px;
+  }
+  .rail8 {
+    width: 100%;
+    height: 70px;
+    top: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    border-top: 1px solid var(--edge);
+  }
+  .rail8 .emblem8 {
+    display: none;
+  }
+  .rail8 nav {
+    flex-direction: row;
+    flex: none;
+    justify-content: space-evenly;
+    gap: 0;
+    padding: 0;
+    width: max(100%, 430px);
+  }
+  .rail8 nav a,
+  .rail8 button {
+    font-size: 10px;
+    min-height: 54px;
+    width: 60px;
+  }
+  .rail8 button {
+    margin: auto 4px;
+    flex: none;
+  }
+  .mast8 {
+    height: 58px;
+    letter-spacing: 0.06em;
+    font-size: 11px;
+  }
+  .mast8 b {
+    font-size: 14px;
+  }
+  .mast8 time {
+    font-size: 11px;
+  }
+  .mast8 span {
+    margin: 0 4px;
+  }
+  .tri8,
+  .accounts8,
+  .quick8 {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .tri8,
+  .tiles8,
+  .wide8,
+  .quick8 {
+    gap: 10px;
+  }
+  .title8 {
+    margin: 14px 0;
+  }
+  .controls8 small {
+    display: none;
+  }
+  .flight .tile8 {
+    padding: 13px;
+  }
+  .flight .tile8 strong {
+    font-size: 23px;
+  }
+  .flight .tile8 h3 {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+  .flight .tile8 small {
+    font-size: 11px;
+  }
+  .tile8 .spark8 {
+    display: none;
+  }
+  .flight .tabs8 button,
+  .tabs8 a {
+    font-size: 13px;
+  }
+  .tabs8 {
+    gap: 17px;
+  }
+  .flight .pearson,
+  .native8 {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .flight .controls8 button {
+    font-size: 13px;
+    padding: 7px 10px;
+  }
+  .flight .card8 {
+    padding: 18px;
+  }
+  .flight .pearson .card8 h2 {
+    font-size: 26px;
+  }
+  .mast8 > a {
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flight * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
