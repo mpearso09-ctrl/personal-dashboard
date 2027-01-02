@@ -310,3 +310,33 @@ test('daily KPIs count prompts and tasks, and average only recorded days', () =>
   assert.equal(average.kpis.multiplier, 100 / 30);
   assert.equal(dailyKpis('2026-12-27', rows, estimates).prompts, null);
 });
+
+import { exportedCounts, countRow } from './chatgpt-counts.ts';
+
+test('local export counts only distinct visible user messages in Halifax', () => {
+ const user = {author:{role:'user'}, create_time:Date.parse('2026-12-29T02:00Z') / 1000};
+ const file = [{mapping:{
+   a:{message:{...user,id:'a',content:{parts:['private text']}}},
+   b:{message:{...user,id:'b',author:{role:'assistant'}}},
+   c:{message:{...user,id:'c',metadata:{is_visually_hidden_from_conversation:true}}},
+   d:{message:{...user,id:'d',create_time:null}},
+   e:{message:{...user,id:'e',create_time:user.create_time+14400}},
+ }}];
+ const {days}=exportedCounts([file,file]);
+ assert.deepEqual([...days],[['2026-12-28',1],['2026-12-29',1]]);
+ assert.throws(()=>exportedCounts([{}]));
+ assert.throws(()=>countRow('test','2026-12-28',5001));
+ assert.equal(JSON.stringify(countRow('test','2026-12-28',1)).includes('private text'),false);
+});
+test('counts do not add tasks, work time or savings, and direct reports supersede them', () => {
+ const day='2026-12-28';
+ const counter=activity({id:'count',...countRow('test',day,7),source:'openai',domain:'personal',kind:'ai_assisted',category:'uncategorized',review_status:'reviewed'});
+ const reported=activity({id:'direct',source:'openai',prompt_count:9,kind:'ai_assisted',summary:'reported'});
+ const other=activity({id:'other',source:'claude',prompt_count:3,kind:'ai_assisted',summary:'other'});
+ const metrics=dailyKpis(day,[counter,other],{});
+ assert.equal(metrics.prompts,10);
+ assert.equal(metrics.tasks,1);
+ assert.equal(metrics.promptedTasks,1);
+ assert.equal(dailyKpis(day,[counter,other,reported],{}).prompts,12);
+ assert.deepEqual(aggregateDay(day,[counter],null,{}),aggregateDay(day,[],null,{}));
+});
