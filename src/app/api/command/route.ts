@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     return new Response(null, { status: 403 });
   const { user } = await ownerSession();
   if (!isInsightsOwner(user?.id)) return new Response(null, { status: 403 });
-  const key = process.env.OPENAI_API_KEY;
+  const key = process.env.OPENAI_API_KEY?.trim();
   if (!key)
     return Response.json(
       { error: 'OpenAI is not configured.' },
@@ -69,7 +69,15 @@ export async function POST(request: Request) {
         signal: AbortSignal.timeout(22000),
       },
     );
-    if (!r.ok) throw Error();
+    if (!r.ok) {
+      const problem = await r.json().catch(()=>null);
+      const message = r.status === 401 ? 'OpenAI rejected the API key. Update it in Vercel and redeploy.'
+        : problem?.error?.code === 'insufficient_quota' ? 'The OpenAI API project has no available quota. Check API billing and limits.'
+        : r.status === 429 ? 'OpenAI rate limit reached. Try again shortly.'
+        : r.status === 403 || r.status === 404 ? 'The API project cannot access this model. Check model permissions.'
+        : 'OpenAI could not process this request. Try again shortly.';
+      return Response.json({error:message},{status:502});
+    }
     const headers = { 'Cache-Control': 'private, no-store' };
     if (x.mode === 'voice')
       return new Response(r.body, {
@@ -112,10 +120,14 @@ async function ownerSession() {
   } = await db.auth.getUser();
   return { db, user };
 }
-export async function GET() {
+export async function GET(request: Request) {
   const { db, user } = await ownerSession();
   if (!user || !isInsightsOwner(user.id))
     return new Response(null, { status: 403 });
+  if (new URL(request.url).searchParams.has('voice')) {
+    return Response.json({configured: Boolean(process.env.OPENAI_API_KEY?.trim())},
+      {headers:{'Cache-Control':'private, no-store'}});
+  }
   const { today, feeds } = await snapshot(user.id, db);
   return Response.json(
     { today, feeds },

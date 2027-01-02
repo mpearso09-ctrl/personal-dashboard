@@ -16,7 +16,8 @@ import {
   shift,
 } from '@/lib/command';
 import './command.css';
-type Data = Awaited<ReturnType<typeof snapshot>>;
+type Data = Awaited<ReturnType<typeof snapshot>> & {voice: 'ready'|'missing'|'unknown'};
+const testLine = 'Good morning. Your command centre is online. Voice check complete.';
 const cash = (n: number) =>
   n.toLocaleString('en-CA', { currency: 'CAD', style: 'currency' });
 const tabs = [
@@ -134,9 +135,12 @@ function Workspace({ uid, scope }: { uid: string; scope?: string }) {
     [error, fail] = useState('');
   useEffect(() => {
     let active = true;
-    snapshot(uid)
-      .then((d) => {
-        if (active) set(d);
+    const voice = fetch('/api/command?voice=1',{cache:'no-store'})
+      .then(async r=>r.ok ? (await r.json()).configured ? 'ready' as const : 'missing' as const : 'unknown' as const)
+      .catch(()=>'unknown' as const);
+    Promise.all([snapshot(uid),voice])
+      .then(([d,status]) => {
+        if (active) set({...d,voice:status});
       })
       .catch(() => {
         if (active) fail('Could not load the dashboard.');
@@ -183,7 +187,10 @@ function Console({
     [value, worth] = useState(0);
   const [question, ask] = useState(''),
     [reply, answer] = useState(''),
-    [cloud, enable] = useState(false),
+    [cloud, enable] = useState(()=> {
+      try { return d.voice==='ready' && localStorage.getItem('pearson-device-only')!=='yes'; }
+      catch { return d.voice==='ready'; }
+    }),
     [speaking, mark] = useState(''),
     [busy, lock] = useState(false),
     [speed, pace] = useState(1);
@@ -359,7 +366,14 @@ function Console({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ mode: 'voice', text, speed }),
           });
-          if (!res.ok) throw Error();
+          if (!res.ok) {
+            const failure=await res.json().catch(()=>null);
+            if(id===active.current){
+              mark('');
+              answer(failure?.error||'Voice request failed. Refresh and check your sign-in.');
+            }
+            return;
+          }
           const blob = await res.blob();
           if (id !== active.current) return;
           const a = new Audio(URL.createObjectURL(blob));
@@ -385,14 +399,17 @@ function Console({
           mark('');
           answer(
             cloud
-              ? 'Cloud speech unavailable. Check the API key and billing, or switch to device voice.'
+              ? 'Could not play audio. Allow sound in this browser, then press Test voice.'
               : 'Device speech unavailable. Select any chapter to read it.',
           );
         }
         return;
       }
     }
-    if (id === active.current) mark('');
+    if (id === active.current) {
+      mark('');
+      if(custom===testLine)answer(cloud?'Cedar voice check complete. Select Overview for the full briefing.':'Device voice check complete.');
+    }
   }
   function dictate() {
     stop();
@@ -572,6 +589,7 @@ function Console({
       <section>
         <div className="line">
           <b>Morning briefing</b>
+          <button aria-pressed={cloud} onClick={()=>{answer('');void speak([tab],testLine)}}>▶ Test voice</button>
           <button onClick={stop}>Stop</button>
         </div>
         <div className="line">
@@ -591,12 +609,14 @@ function Console({
           <input
             type="checkbox"
             checked={cloud}
+            disabled={d.voice!=='ready'}
             onChange={(e) => {
               stop();
               enable(e.target.checked);
+              try {localStorage.setItem('pearson-device-only',e.target.checked?'no':'yes')}catch{/* Session only */}
             }}
           />{' '}
-          OpenAI · sends briefing text or questions and dashboard summaries for
+          {cloud?'OpenAI enabled · Cedar':d.voice==='ready'?'Use OpenAI':d.voice==='missing'?'OpenAI key missing from this deployment':'OpenAI status unavailable · refresh to retry'} · When enabled, sends briefing text or questions and dashboard summaries for
           AI-generated speech and answers
         </label>
         <div className="line">
