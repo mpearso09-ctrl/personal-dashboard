@@ -11,7 +11,8 @@ export function HelpButton({ title, children }: { title: string; children: React
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={`How ${title} works`}
-        className="h-6 w-6 shrink-0 rounded-full border border-zinc-600 text-xs font-bold text-zinc-400 hover:text-white hover:border-zinc-400"
+        aria-expanded={open}
+        className="fitness-help shrink-0 rounded-full border border-zinc-600 text-xs font-bold text-zinc-400 hover:text-white hover:border-zinc-400"
       >
         ?
       </button>

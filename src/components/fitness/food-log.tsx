@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Mic, Send, Square, Trash2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase-browser';
 import { SavedMeals } from './saved-meals';
+import { HelpButton } from './help-button';
 import { useAuth } from '@/components/auth-provider';
 import { audioFileName, preferredRecorderMime, recorderTimesliceMs } from '@/lib/meal-audio';
 import {
@@ -355,7 +356,13 @@ export function FoodLog() {
     <div className="space-y-4 pb-40">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-white">Food log</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold text-white">Food log</h2>
+            <HelpButton title="Food log">
+              <p>Type a meal or tap Mic and speak it. The estimate is added to this day after it is parsed.</p>
+              <p>Edit or remove a line if the numbers look wrong. Saved meals add a stored recipe at the portion you pick.</p>
+            </HelpButton>
+          </div>
           <p className="text-sm text-zinc-500 mt-1">Halifax day. Estimates, so correct anything that looks off.</p>
         </div>
         <div className="flex items-center gap-3">
