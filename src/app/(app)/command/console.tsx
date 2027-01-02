@@ -16,8 +16,25 @@ import {
   shift,
 } from '@/lib/command';
 import './command.css';
-type Data = Awaited<ReturnType<typeof snapshot>> & {voice: 'ready'|'missing'|'unknown'};
-const testLine = 'Good morning. Your command centre is online. Voice check complete.';
+type Data = Awaited<ReturnType<typeof snapshot>> & {
+  voice: 'ready' | 'missing' | 'unknown';
+};
+const testLine =
+  'Good morning, Mike. Your first task is to review last month’s forecast. Shall we start with the figures?';
+const choices = {
+  fable: 'Fable',
+  onyx: 'Onyx',
+  ash: 'Ash',
+  cedar: 'Cedar',
+} as const;
+type VoiceName = keyof typeof choices;
+function preferredVoice(): VoiceName {
+  try {
+    const name = localStorage.getItem('pearson-uk-voice');
+    if (name && Object.hasOwn(choices, name)) return name as VoiceName;
+  } catch {}
+  return 'fable';
+}
 const cash = (n: number) =>
   n.toLocaleString('en-CA', { currency: 'CAD', style: 'currency' });
 const tabs = [
@@ -135,12 +152,18 @@ function Workspace({ uid, scope }: { uid: string; scope?: string }) {
     [error, fail] = useState('');
   useEffect(() => {
     let active = true;
-    const voice = fetch('/api/command?voice=1',{cache:'no-store'})
-      .then(async r=>r.ok ? (await r.json()).configured ? 'ready' as const : 'missing' as const : 'unknown' as const)
-      .catch(()=>'unknown' as const);
-    Promise.all([snapshot(uid),voice])
-      .then(([d,status]) => {
-        if (active) set({...d,voice:status});
+    const voice = fetch('/api/command?voice=1', { cache: 'no-store' })
+      .then(async (r) =>
+        r.ok
+          ? (await r.json()).configured
+            ? ('ready' as const)
+            : ('missing' as const)
+          : ('unknown' as const),
+      )
+      .catch(() => 'unknown' as const);
+    Promise.all([snapshot(uid), voice])
+      .then(([d, status]) => {
+        if (active) set({ ...d, voice: status });
       })
       .catch(() => {
         if (active) fail('Could not load the dashboard.');
@@ -187,13 +210,26 @@ function Console({
     [value, worth] = useState(0);
   const [question, ask] = useState(''),
     [reply, answer] = useState(''),
-    [cloud, enable] = useState(()=> {
-      try { return d.voice==='ready' && localStorage.getItem('pearson-device-only')!=='yes'; }
-      catch { return d.voice==='ready'; }
+    [cloud, enable] = useState(() => {
+      try {
+        return (
+          d.voice === 'ready' &&
+          localStorage.getItem('pearson-device-only') !== 'yes'
+        );
+      } catch {
+        return d.voice === 'ready';
+      }
     }),
     [speaking, mark] = useState(''),
     [busy, lock] = useState(false),
-    [speed, pace] = useState(1);
+    [voice, choose] = useState<VoiceName>(preferredVoice),
+    [speed, pace] = useState(() => {
+      try {
+        const n = Number(localStorage.getItem('pearson-uk-speed'));
+        if (n >= 0.8 && n <= 1.25) return n;
+      } catch {}
+      return 0.95;
+    });
   type Recognition = {
     lang: string;
     start: () => void;
@@ -351,7 +387,11 @@ function Console({
     view(k);
     answer('');
   }
-  async function speak(keys: string[], custom?: string) {
+  async function speak(
+    keys: string[],
+    custom?: string,
+    selectedVoice: VoiceName = voice,
+  ) {
     stop();
     const id = active.current;
     for (const key of keys) {
@@ -364,13 +404,21 @@ function Console({
           const res = await fetch('/api/command', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'voice', text, speed }),
+            body: JSON.stringify({
+              mode: 'voice',
+              text,
+              speed,
+              voice: selectedVoice,
+            }),
           });
           if (!res.ok) {
-            const failure=await res.json().catch(()=>null);
-            if(id===active.current){
+            const failure = await res.json().catch(() => null);
+            if (id === active.current) {
               mark('');
-              answer(failure?.error||'Voice request failed. Refresh and check your sign-in.');
+              answer(
+                failure?.error ||
+                  'Voice request failed. Refresh and check your sign-in.',
+              );
             }
             return;
           }
@@ -388,6 +436,13 @@ function Console({
           await new Promise<void>((done, bad) => {
             const u = new SpeechSynthesisUtterance(text);
             u.lang = 'en-GB';
+            const english = window.speechSynthesis
+              .getVoices()
+              .filter((v) => /^en[-_]gb/i.test(v.lang));
+            const uk =
+              english.find((v) => /Daniel|Ryan|George|Oliver/i.test(v.name)) ||
+              english[0];
+            if (uk) u.voice = uk;
             u.rate = speed;
             u.onend = () => done();
             u.onerror = bad;
@@ -408,7 +463,13 @@ function Console({
     }
     if (id === active.current) {
       mark('');
-      if(custom===testLine)answer(cloud?'Cedar voice check complete. Select Overview for the full briefing.':'Device voice check complete.');
+      if (custom === testLine)
+        answer(
+          cloud
+            ? choices[selectedVoice] +
+                ' sample complete. Select Overview for the full briefing.'
+            : 'Device voice check complete.',
+        );
     }
   }
   function dictate() {
@@ -589,10 +650,48 @@ function Console({
       <section>
         <div className="line">
           <b>Morning briefing</b>
-          <button aria-pressed={cloud} onClick={()=>{answer('');void speak([tab],testLine)}}>▶ Test voice</button>
+          <button
+            aria-pressed={cloud}
+            onClick={() => {
+              answer('');
+              void speak([tab], testLine);
+            }}
+          >
+            ▶ Test voice
+          </button>
           <button onClick={stop}>Stop</button>
         </div>
         <div className="line">
+          {cloud && (
+            <div style={{ width: '100%' }}>
+              <small>
+                BRITISH ENGLISH · Choose a voice to hear the same sample and
+                save your choice on this browser.
+              </small>
+              <div className="line">
+                {(Object.keys(choices) as VoiceName[]).map((name) => (
+                  <button
+                    key={name}
+                    aria-pressed={voice === name}
+                    onClick={() => {
+                      choose(name);
+                      try {
+                        localStorage.setItem('pearson-uk-voice', name);
+                      } catch {}
+                      answer('');
+                      void speak([tab], testLine, name);
+                    }}
+                  >
+                    ▶ {choices[name]}
+                    {name === voice ? ' ✓' : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <small style={{ width: '100%' }}>
+            PLAY BRIEFING · Overview reads all sections
+          </small>
           {Object.entries(scopes).map(([k, v]) => (
             <button
               key={k}
@@ -609,22 +708,36 @@ function Console({
           <input
             type="checkbox"
             checked={cloud}
-            disabled={d.voice!=='ready'}
+            disabled={d.voice !== 'ready'}
             onChange={(e) => {
               stop();
               enable(e.target.checked);
-              try {localStorage.setItem('pearson-device-only',e.target.checked?'no':'yes')}catch{/* Session only */}
+              try {
+                localStorage.setItem(
+                  'pearson-device-only',
+                  e.target.checked ? 'no' : 'yes',
+                );
+              } catch {
+                /* Session only */
+              }
             }}
           />{' '}
-          {cloud?'OpenAI enabled · Cedar':d.voice==='ready'?'Use OpenAI':d.voice==='missing'?'OpenAI key missing from this deployment':'OpenAI status unavailable · refresh to retry'} · When enabled, sends briefing text or questions and dashboard summaries for
-          AI-generated speech and answers
+          {cloud
+            ? 'OpenAI enabled · ' + choices[voice]
+            : d.voice === 'ready'
+              ? 'Use OpenAI'
+              : d.voice === 'missing'
+                ? 'OpenAI key missing from this deployment'
+                : 'OpenAI status unavailable · refresh to retry'}{' '}
+          · When enabled, sends briefing text or questions and dashboard
+          summaries for AI-generated speech and answers
         </label>
         <div className="line">
           <small>
             {speaking
               ? 'Reading ' + speaking
               : cloud
-                ? 'Cedar · AI voice'
+                ? choices[voice] + ' · British English · AI voice'
                 : 'Device voice'}{' '}
             · {speed}×
           </small>
@@ -635,7 +748,12 @@ function Console({
             max="1.25"
             step=".05"
             value={speed}
-            onChange={(e) => pace(+e.target.value)}
+            onChange={(e) => {
+              pace(+e.target.value);
+              try {
+                localStorage.setItem('pearson-uk-speed', e.target.value);
+              } catch {}
+            }}
           />
         </div>
         <form

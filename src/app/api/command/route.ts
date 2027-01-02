@@ -7,6 +7,7 @@ import { z } from 'zod';
 const body = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('voice'),
+    voice: z.enum(['fable', 'onyx', 'ash', 'cedar']).default('fable'),
     text: z.string().min(1).max(1600),
     speed: z.number().min(0.8).max(1.25),
   }),
@@ -17,7 +18,7 @@ const body = z.discriminatedUnion('mode', [
   }),
 ]);
 const style =
-  'Read the provided text exactly. Use an original mature British voice with precise diction, a low warm register and understated confidence. Measured, conversational pace. Short pauses between topics, a faint dry smile, no theatrics or imitation. Read Canadian dollars and units naturally.';
+  'Maintain a clear, contemporary southern English accent throughout, including the very first word. Use modern British Received Pronunciation, non-rhotic R, and British vowels in words like last, past, task and forecast. Use an original adult male voice, quietly assured, with crisp consonants, a smooth lower register and subtle dry wit. Speak directly to one person as a discreet executive assistant. Slight downward inflection at the end of statements. Brief pauses after figures. No American inflection, theatrical flourish or robotic effects. Read only the supplied text, exactly as written. Speak currency and units naturally.';
 export async function POST(request: Request) {
   if (
     request.headers.get('origin') !== new URL(request.url).origin ||
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
       ? {
           model: 'gpt-4o-mini-tts',
           input: x.text,
-          voice: 'cedar',
+          voice: x.voice,
           instructions: style,
           speed: x.speed,
           response_format: 'mp3',
@@ -70,13 +71,23 @@ export async function POST(request: Request) {
       },
     );
     if (!r.ok) {
-      const problem = await r.json().catch(()=>null);
-      const message = r.status === 401 ? 'OpenAI rejected the API key. Update it in Vercel and redeploy.'
-        : (problem?.error?.code === 'insufficient_quota' || problem?.error?.type === 'insufficient_quota' || (r.status === 429 && /quota|credits|billing|balance/i.test(problem?.error?.message || ''))) ? 'The OpenAI API project has no available quota. Check API billing and limits.'
-        : r.status === 429 ? 'OpenAI temporarily refused the request. Check rate limits and API billing, or switch to device voice.'
-        : r.status === 403 || r.status === 404 ? 'The API project cannot access this model. Check model permissions.'
-        : 'OpenAI could not process this request. Try again shortly.';
-      return Response.json({error:message},{status:502});
+      const problem = await r.json().catch(() => null);
+      const message =
+        r.status === 401
+          ? 'OpenAI rejected the API key. Update it in Vercel and redeploy.'
+          : problem?.error?.code === 'insufficient_quota' ||
+              problem?.error?.type === 'insufficient_quota' ||
+              (r.status === 429 &&
+                /quota|credits|billing|balance/i.test(
+                  problem?.error?.message || '',
+                ))
+            ? 'The OpenAI API project has no available quota. Check API billing and limits.'
+            : r.status === 429
+              ? 'OpenAI temporarily refused the request. Check rate limits and API billing, or switch to device voice.'
+              : r.status === 403 || r.status === 404
+                ? 'The API project cannot access this model. Check model permissions.'
+                : 'OpenAI could not process this request. Try again shortly.';
+      return Response.json({ error: message }, { status: 502 });
     }
     const headers = { 'Cache-Control': 'private, no-store' };
     if (x.mode === 'voice')
@@ -125,8 +136,10 @@ export async function GET(request: Request) {
   if (!user || !isInsightsOwner(user.id))
     return new Response(null, { status: 403 });
   if (new URL(request.url).searchParams.has('voice')) {
-    return Response.json({configured: Boolean(process.env.OPENAI_API_KEY?.trim())},
-      {headers:{'Cache-Control':'private, no-store'}});
+    return Response.json(
+      { configured: Boolean(process.env.OPENAI_API_KEY?.trim()) },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   }
   const { today, feeds } = await snapshot(user.id, db);
   return Response.json(
