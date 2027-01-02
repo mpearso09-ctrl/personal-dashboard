@@ -20,6 +20,7 @@ import { ChallengeProgress } from '@/components/fitness/challenge-progress';
 import { CoachChat } from '@/components/fitness/coach-chat';
 import { createClient } from '@/lib/supabase-browser';
 import { coerceFitnessDaily, coerceSession, metricsOf, workoutSummary } from '@/lib/fitness-metrics';
+import { keepActiveSessions } from '@/lib/training-sessions';
 import type { FitnessDaily, FitnessGoals, TrainingSession } from '@/lib/types';
 import { getToday, getDayOfChallenge, getStatusColor, cn, formatDate } from '@/lib/utils';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
@@ -111,7 +112,7 @@ export default function FitnessPage() {
       .eq('user_id', effectiveUserId)
       .gte('date', shiftDate(getToday(), -14))
       .order('date', { ascending: false });
-    setSessions(((data as TrainingSession[]) ?? []).map(coerceSession));
+    setSessions(keepActiveSessions((data as TrainingSession[]) ?? []).map(coerceSession));
   }, [user, effectiveUserId]);
 
   const fetchSyncState = useCallback(async () => {

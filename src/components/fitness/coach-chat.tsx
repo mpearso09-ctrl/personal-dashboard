@@ -37,6 +37,10 @@ To list, correct, or remove one food entry, POST one of these instead of {"messa
 {"action":"remove","id":"<uuid>","reason":"duplicate"}
 list omits date for today (Halifax). It returns each item's id, name, quantity, macros, and created_at, and skips removed rows. edit changes only the fields you send. remove sets removed_at and does not delete the row.
 
+To log a strength session with exercise detail, POST:
+{"action":"log_workout","type":"gym","duration_min":25,"notes":"...","date":"YYYY-MM-DD","exercises":[{"name":"Deadlift","sets_count":5,"reps":5,"weight_lb":225}]}
+Each exercise can also send sets: [{"reps":5,"weight_lb":225}]. weight_lb 0 means bodyweight. If that date already has a Fitbit gym session, the exercises attach to that row. List sessions with {"action":"list_workouts","date":"YYYY-MM-DD"}. Merge a coach row into a synced row with {"action":"merge_workouts","coach_session_id":"<uuid>","synced_session_id":"<uuid>"}.
+
 Examples of messages to send:
 - "Log 2 eggs, 2 slices of toast and a coffee with milk for breakfast"
 - "Log my saved meal chicken and rice, 1.5 servings"

@@ -29,6 +29,8 @@ import {
   weighInSystemHint,
   type WeighInPatch,
 } from '@/lib/weigh-in';
+import { logCoachWorkout } from '@/lib/coach-workout';
+import { keepActiveSessions } from '@/lib/training-sessions';
 import {
   LOG_SLEEP_DESCRIPTION,
   SLEEP_COACH_RULES,
@@ -99,12 +101,12 @@ function coachTools(
         const [{ data: daily }, { data: planned }, { data: sessions }, { data: plan }, meals, { data: weights }] = await Promise.all([
           supabase.from('fitness_daily').select(COACH_DAILY_COLUMNS).eq('user_id', userId).eq('date', d).maybeSingle(),
           c ? supabase.from('planned_sessions').select('id, date, type, title, duration_min, status').eq('user_id', userId).gte('date', shiftDate(d, -1)).lte('date', shiftDate(d, 6)).order('date') : Promise.resolve({ data: [] }),
-          supabase.from('training_sessions').select('date, type, duration_min, distance_km').eq('user_id', userId).gte('date', shiftDate(d, -6)).lte('date', d).order('date'),
+          supabase.from('training_sessions').select('*').eq('user_id', userId).gte('date', shiftDate(d, -6)).lte('date', d).order('date'),
           c ? supabase.from('plan_versions').select('targets, effective_date').eq('challenge_id', c.id).lte('effective_date', d).order('effective_date', { ascending: false }).limit(1) : Promise.resolve({ data: [] }),
           visibleMeals(),
           supabase.from('fitness_daily').select(COACH_WEIGH_IN_COLUMNS).eq('user_id', userId).or(COACH_WEIGH_IN_FILTER).order('date', { ascending: false }).limit(7),
         ]);
-        const logged = (sessions ?? []) as { date: string; type: string }[];
+        const logged = keepActiveSessions((sessions ?? []) as { date: string; type: string; duration_min: number | null; distance_km: number | null; removed_at?: string | null }[]);
         return {
           date: d,
           challenge: c ? { title: c.title, ends: c.end_date } : null,
@@ -112,7 +114,7 @@ function coachTools(
           today: daily ?? null,
           planned: ((planned ?? []) as { id: string; date: string; type: string; title: string; duration_min: number | null; status: string }[])
             .map((p) => ({ ...p, kept: isKept(p, logged) })),
-          sessions_last_7_days: sessions ?? [],
+          sessions_last_7_days: logged,
           recent_weigh_ins: weights ?? [],
           saved_meals: (meals as SavedMeal[]).slice(0, 30).map((m) => m.name),
         };
@@ -157,14 +159,11 @@ function coachTools(
         date: dateArg,
       }),
       execute: async ({ type, duration_min, distance_km, notes, date }) => {
-        const d = day(date);
-        const { data: s, error } = await supabase.from('training_sessions').insert({ user_id: userId, date: d, type, duration_min, distance_km, notes, source: 'coach' }).select('id').single();
-        if (error) return { ok: false, note: error.message };
-        await supabase.from('fitness_daily').upsert({ user_id: userId, date: d, workout: true, ...(type === 'walk' ? { evening_walk: true } : {}) }, { onConflict: 'user_id,date' });
-        const { data: plan } = await supabase.from('planned_sessions').select('id, type').eq('user_id', userId).eq('date', d).eq('status', 'planned');
-        const match = ((plan ?? []) as { id: string; type: string }[]).find((p) => p.type === type || (p.type === 'gym' && type === 'crossfit'));
-        if (match) await supabase.from('planned_sessions').update({ status: 'done', session_id: s.id, updated_at: new Date().toISOString() }).eq('id', match.id).eq('user_id', userId);
-        return { ok: true, logged: type, date: d, matched_plan: !!match };
+        const result = await logCoachWorkout(supabase, userId, {
+          type, duration_min, distance_km, notes, date: day(date),
+        });
+        if (result.status !== 200) return { ok: false, note: 'error' in result.body ? result.body.error : 'Could not log that workout.' };
+        return result.body;
       },
     }),
 

@@ -11,6 +11,7 @@ import {
   loadChallengeBundle, materializeThrough, planOn, syncGoalsFromPlan,
   type Challenge, type PlanVersion, type PlannedSession,
 } from '@/lib/challenge-data';
+import { keepActiveSessions } from '@/lib/training-sessions';
 
 /** Everything the Fitness hub needs about the active challenge for one person. */
 export function useChallenge(userId: string, isOwner: boolean) {
@@ -39,13 +40,13 @@ export function useChallenge(userId: string, isOwner: boolean) {
     }
     const [{ data: p }, { data: s }, { count }] = await Promise.all([
       supabase.from('planned_sessions').select('*').eq('challenge_id', c.id).order('date').order('created_at'),
-      supabase.from('training_sessions').select('id, date, type').eq('user_id', userId).gte('date', c.start_date).order('date'),
+      supabase.from('training_sessions').select('*').eq('user_id', userId).gte('date', c.start_date).order('date'),
       supabase.from('milestone_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('is_pr', true).gte('date', c.start_date),
     ]);
     setChallenge(c);
     setVersions(v);
     setPlanned((p as PlannedSession[]) ?? []);
-    setLogged(((s ?? []) as { id: string; date: string; type: string }[]));
+    setLogged(keepActiveSessions((s ?? []) as { id: string; date: string; type: string; removed_at?: string | null }[]));
     setPrCount(count ?? 0);
     setLoading(false);
   }, [userId, isOwner]); // eslint-disable-line react-hooks/exhaustive-deps
