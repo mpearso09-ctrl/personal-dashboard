@@ -1,3 +1,4 @@
+import { snapshot } from '@/lib/command-data';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { isInsightsOwner } from '@/lib/insights/access';
@@ -23,23 +24,7 @@ export async function POST(request: Request) {
     !request.headers.get('content-type')?.startsWith('application/json')
   )
     return new Response(null, { status: 403 });
-  const jar = await cookies();
-  const db = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => jar.getAll(),
-        setAll: (values) =>
-          values.forEach(({ name, value, options }) =>
-            jar.set(name, value, options),
-          ),
-      },
-    },
-  );
-  const {
-    data: { user },
-  } = await db.auth.getUser();
+  const { user } = await ownerSession();
   if (!isInsightsOwner(user?.id)) return new Response(null, { status: 403 });
   const key = process.env.OPENAI_API_KEY;
   if (!key)
@@ -105,4 +90,35 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   }
+}
+
+async function ownerSession() {
+  const jar = await cookies();
+  const db = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll: () => jar.getAll(),
+        setAll: (values) =>
+          values.forEach(({ name, value, options }) =>
+            jar.set(name, value, options),
+          ),
+      },
+    },
+  );
+  const {
+    data: { user },
+  } = await db.auth.getUser();
+  return { db, user };
+}
+export async function GET() {
+  const { db, user } = await ownerSession();
+  if (!user || !isInsightsOwner(user.id))
+    return new Response(null, { status: 403 });
+  const { today, feeds } = await snapshot(user.id, db);
+  return Response.json(
+    { today, feeds },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }

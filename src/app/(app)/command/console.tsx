@@ -152,7 +152,7 @@ function Workspace({ uid, scope }: { uid: string; scope?: string }) {
           'Reading your dashboard…'
         ) : (
           <Console
-            scope={scope}
+            scope={version === 0 ? scope : undefined}
             key={version}
             d={data}
             refresh={() => {
@@ -187,11 +187,25 @@ function Console({
     [speaking, mark] = useState(''),
     [busy, lock] = useState(false),
     [speed, pace] = useState(1);
+  type Recognition = {
+    lang: string;
+    start: () => void;
+    abort: () => void;
+    onresult: (e: { results: { transcript: string }[][] }) => void;
+    onerror: () => void;
+    onend: () => void;
+  };
+  const previousQuestion = useRef('');
+  const mic = useRef<Recognition | null>(null);
+  const [listening, listen] = useState(false);
   const active = useRef(0),
     audio = useRef<HTMLAudioElement | null>(null),
     prior = useRef('');
   function stop() {
+    listen(false);
     active.current++;
+    mic.current?.abort();
+    mic.current = null;
     if (audio.current) {
       audio.current.pause();
       URL.revokeObjectURL(audio.current.src);
@@ -203,6 +217,8 @@ function Console({
   useEffect(
     () => () => {
       active.current++;
+      mic.current?.abort();
+      mic.current = null;
       window.speechSynthesis?.cancel();
       if (audio.current) {
         audio.current.pause();
@@ -214,6 +230,18 @@ function Console({
   const map = coverage(d.work, d.today, period),
     late = d.tasks.filter((x) => x.due_date && x.due_date < d.today),
     missing = d.feeds.filter((x) => x.status !== 'Recent');
+  const recent = coverage(d.work, d.today, 2);
+  const before = coverage(d.work, shift(d.today, -7), 2);
+  const minutes = (m: typeof map) =>
+    m.sessions.reduce((sum, x) => sum + (x.duration_min || 0), 0);
+  const trend =
+    recent.sessions.length &&
+    before.sessions.length &&
+    [...recent.sessions, ...before.sessions].every(
+      (x) => x.duration_min != null,
+    )
+      ? minutes(recent) - minutes(before)
+      : null;
   const g = d.groceries,
     spent = g.reduce((s, x) => s + (x.sum || 0), 0),
     forecast = projection(Number(base) || 0, deposit, rate);
@@ -250,7 +278,9 @@ function Console({
       periods[period] +
       ', ' +
       map.sessions.length +
-      ' workouts. ' +
+      ' workouts, ' +
+      minutes(map) +
+      ' logged minutes. ' +
       training +
       (yesterday
         ? ' Yesterday’s steps, ' +
@@ -364,16 +394,87 @@ function Console({
     }
     if (id === active.current) mark('');
   }
-  async function respond(q: string) {
+  function dictate() {
+    stop();
+    const w = window as Window & {
+      SpeechRecognition?: new () => Recognition;
+      webkitSpeechRecognition?: new () => Recognition;
+    };
+    const Input = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Input) {
+      answer(
+        'Dictation is unavailable in this browser. Type your question instead.',
+      );
+      return;
+    }
+    const input = new Input();
+    const id = active.current;
+    mic.current = input;
+    input.lang = 'en-CA';
+    input.onend = () => {
+      if (active.current === id) {
+        listen(false);
+        mic.current = null;
+      }
+    };
+    input.onerror = () => {
+      if (active.current === id) {
+        listen(false);
+        answer(
+          'Could not hear you. Check microphone permissions or type your question.',
+        );
+      }
+    };
+    input.onresult = (e) => {
+      if (active.current !== id) return;
+      mic.current = null;
+      const q = e.results[0][0].transcript.slice(0, 500);
+      ask(q);
+      void respond(q, true);
+    };
+    try {
+      listen(true);
+      input.start();
+    } catch {
+      listen(false);
+      answer('Microphone unavailable.');
+    }
+  }
+  async function respond(q: string, spoken = false) {
     stop();
     const k =
       classify(q) ||
       (/^(and|what about|how about|why|compare)/i.test(q) ? prior.current : '');
+    if (k === 'Training') {
+      const which = periods.findIndex((p) =>
+        q.toLowerCase().includes(p.toLowerCase()),
+      );
+      if (which !== -1 && which !== period) {
+        range(which);
+        select(-1);
+        view(k);
+        prior.current = k;
+        const a = coverage(d.work, d.today, which);
+        const result =
+          periods[which] +
+          ', ' +
+          a.sessions.length +
+          ' workouts, ' +
+          minutes(a) +
+          ' minutes. ' +
+          a.missing +
+          ' incomplete sessions.';
+        answer(result);
+        if (spoken) void speak([k], result);
+        return;
+      }
+    }
     if (k) {
       view(k);
       prior.current = k;
     }
     if (!cloud) {
+      if (spoken && k) void speak([k]);
       answer(
         k
           ? notes[k]
@@ -393,14 +494,24 @@ function Console({
           facts: JSON.stringify({
             date: d.today,
             section: k || tab,
-            notes,
-            coverage: map.groups.map((x) => [x.name, x.score]),
+            notes: k ? { [k]: notes[k] } : notes,
+            workHours: k === 'AI return' ? d.hours : undefined,
+            feeds: k === 'Connections' ? d.feeds : undefined,
+            previousQuestion: previousQuestion.current.slice(0, 250),
+            coverage:
+              k === 'Training'
+                ? map.groups.map((x) => [x.name, x.score])
+                : undefined,
             prior: reply.slice(0, 400),
           }),
         }),
       });
       const x = await r.json();
-      if (id === active.current) answer(x.answer || x.error || 'No response');
+      if (id === active.current) previousQuestion.current = q;
+      if (id === active.current) {
+        answer(x.answer || x.error || 'No response');
+        if (spoken && x.answer) void speak([k || tab], x.answer);
+      }
     } catch {
       if (id === active.current) answer('Assistant unavailable.');
     } finally {
@@ -523,6 +634,17 @@ function Console({
             onChange={(e) => ask(e.target.value)}
           />
           <button disabled={busy}>Ask</button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={listening ? stop : dictate}
+          >
+            {listening ? 'Cancel mic' : 'Speak'}
+          </button>
+          <small>
+            Speak uses browser dictation, which may send audio to your browser
+            provider. Dictated questions submit automatically.
+          </small>
         </form>
         {reply && (
           <p role="status">
@@ -591,6 +713,20 @@ function Console({
                 </button>
               ))}
             </div>
+            <div className="metrics">
+              <div>
+                Sessions<strong>{map.sessions.length}</strong>
+              </div>
+              <div>
+                Logged minutes<strong>{minutes(map)}</strong>
+              </div>
+              <div>
+                Fully tagged
+                <strong>
+                  {map.sessions.length - map.missing} / {map.sessions.length}
+                </strong>
+              </div>
+            </div>
             <div className="bodygrid">
               <Anatomy
                 colors={map.groups
@@ -625,7 +761,13 @@ function Console({
               Red · zero / Yellow · below {map.goal} / Cyan · reached / Green ·
               ≥150% / Grey · unknown. Display target scales at two sessions per
               week, rounded up. Supporting work counts half. This shows logged
-              exposure, not recovery.
+              exposure only.{' '}
+              {trend !== null
+                ? 'Last 7 days compared with the previous 7 · ' +
+                  (trend > 0 ? '+' : '') +
+                  trend +
+                  ' minutes.'
+                : 'Weekly time comparison needs two weeks of duration logs.'}
             </small>
             {map.sessions
               .filter((s) => pick < 0 || s.hits[pick])
@@ -786,7 +928,7 @@ function Console({
           <>
             <small>
               Latest activity day · recent means today or yesterday. No evidence
-              can mean inactivity. Obsidian uses recent open items only.
+              can mean inactivity. BTWB needs an explicit source tag.
             </small>
             {d.feeds.map((x) => (
               <div className="line" key={x.name}>

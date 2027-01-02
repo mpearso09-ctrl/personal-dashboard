@@ -1,8 +1,7 @@
 import { createClient } from './supabase-browser';
 import { aggregateDay, dailyKpis, estimatesMap } from './insights/aggregate';
 import { months, shift, type Workout } from './command';
-export async function snapshot(uid: string) {
-  const db = createClient();
+export async function snapshot(uid: string, db = createClient()) {
   const today = new Date().toLocaleDateString('sv-SE', {
     timeZone: 'America/Halifax',
   });
@@ -24,6 +23,9 @@ export async function snapshot(uid: string) {
     values,
     briefs,
     bots,
+    bank,
+    btwb,
+    vault,
   ] = await Promise.all([
     db
       .from('training_sessions')
@@ -103,6 +105,30 @@ export async function snapshot(uid: string) {
       .is('removed_at', null)
       .gte('activity_date', shift(today, -29))
       .lte('activity_date', today),
+    db
+      .from('transactions')
+      .select('txn_date')
+      .eq('user_id', uid)
+      .eq('status', 'active')
+      .lte('txn_date', today)
+      .order('txn_date', { ascending: false })
+      .limit(1),
+    db
+      .from('training_sessions')
+      .select('date')
+      .eq('user_id', uid)
+      .is('removed_at', null)
+      .or('source.eq.btwb,source_id.like.btwb*')
+      .lte('date', today)
+      .order('date', { ascending: false })
+      .limit(1),
+    db
+      .from('brain_items')
+      .select('updated_at')
+      .eq('user_id', uid)
+      .ilike('source', '%obsidian%')
+      .order('updated_at', { ascending: false })
+      .limit(1),
   ]);
   for (const [name, r] of Object.entries({
     work,
@@ -118,6 +144,9 @@ export async function snapshot(uid: string) {
     values,
     briefs,
     bots,
+    bank,
+    btwb,
+    vault,
   })) {
     if (r.error || (Array.isArray(r.data) && r.data.length >= 1000))
       errors.push(name);
@@ -226,10 +255,22 @@ export async function snapshot(uid: string) {
     },
     {
       name: 'Obsidian',
-      date: brain.data
-        ?.find((x) => /obsidian/i.test(x.source))
-        ?.updated_at?.slice(0, 10),
-      error: !!brain.error,
+      date: vault.data?.[0]?.updated_at
+        ? new Date(vault.data[0].updated_at).toLocaleDateString('sv-SE', {
+            timeZone: 'America/Halifax',
+          })
+        : undefined,
+      error: !!vault.error,
+    },
+    {
+      name: 'Bank activity',
+      date: bank.data?.[0]?.txn_date,
+      error: !!bank.error,
+    },
+    {
+      name: 'Beyond the Whiteboard',
+      date: btwb.data?.[0]?.date,
+      error: !!btwb.error,
     },
   ].map((x) => ({
     ...x,

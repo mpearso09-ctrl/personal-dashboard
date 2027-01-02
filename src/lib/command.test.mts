@@ -39,3 +39,23 @@ test('five years at 0 percent', () =>
   assert.equal(projection(100, 50, 0)[60], 3100));
 test('spending opens the right chart', () =>
   assert.equal(classify('How much did I spend on groceries?'), 'Groceries'));
+test('partial logs retain known hits and keep absent groups unknown', () => {
+  const x = coverage([w, { ...w, id: 'b', exercises: null }], d, 0);
+  assert.equal(x.groups[0].total, 1);
+  assert.equal(x.groups[4].color, '#8299ad');
+  assert.equal(x.groups[0].color, '#ffcc4d');
+});
+test('explicit coach tags update each window independently', () => {
+  const a = {
+    ...w,
+    exercises: [
+      {
+        name: 'custom',
+        muscle_groups: [{ group: 'hamstrings', role: 'primary' }],
+      },
+    ],
+  };
+  const b = { ...a, date: '2026-12-20' };
+  assert.equal(coverage([a, b], d, 2).groups[8].primary, 1);
+  assert.equal(coverage([a, b], d, 3).groups[8].primary, 2);
+});
