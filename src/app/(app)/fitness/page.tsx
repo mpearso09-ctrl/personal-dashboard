@@ -18,6 +18,7 @@ import { FoodLog } from '@/components/fitness/food-log';
 import { HelpButton } from '@/components/fitness/help-button';
 import { ChallengeProgress } from '@/components/fitness/challenge-progress';
 import { CoachChat } from '@/components/fitness/coach-chat';
+import { BodyTab } from '@/components/fitness/body-tab';
 import { createClient } from '@/lib/supabase-browser';
 import { coerceFitnessDaily, coerceSession, metricsOf, workoutSummary } from '@/lib/fitness-metrics';
 import { keepActiveSessions } from '@/lib/training-sessions';
@@ -28,22 +29,23 @@ import { useAuth } from '@/components/auth-provider';
 import { useHousehold } from '@/components/household-provider';
 import Link from 'next/link';
 import {
-  Dumbbell, Footprints, Flame, Beef, Target, ClipboardList, BarChart3, CalendarDays, Trophy, Plus, Minus, Check,
-  ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Wine, StretchHorizontal, Sunset, HeartPulse, Utensils, LineChart as LineChartIcon, Bot,
+  Dumbbell, Footprints, Flame, Beef, Target, BarChart3, CalendarDays, Trophy, Plus, Minus, Check,
+  ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Wine, StretchHorizontal, Sunset, HeartPulse,
 } from 'lucide-react';
 
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
-// One Fitness hub: Today / Week (plan + session log) / Food / Progress.
-type TabKey = 'today' | 'week' | 'food' | 'progress' | 'coach';
-const tabs: { key: TabKey; label: string; icon: typeof Dumbbell }[] = [
-  { key: 'today', label: 'Today', icon: ClipboardList },
-  { key: 'week', label: 'Week', icon: CalendarDays },
-  { key: 'food', label: 'Food', icon: Utensils },
-  { key: 'progress', label: 'Progress', icon: LineChartIcon },
-  { key: 'coach', label: 'Coach', icon: Bot },
+// One Fitness hub: Body / Today / Food / Training / Progress / Coach.
+type TabKey = 'body' | 'today' | 'week' | 'food' | 'progress' | 'coach';
+const tabs: { key: TabKey; label: string }[] = [
+  { key: 'body', label: 'Body' },
+  { key: 'today', label: 'Today' },
+  { key: 'food', label: 'Food' },
+  { key: 'week', label: 'Training' },
+  { key: 'progress', label: 'Progress' },
+  { key: 'coach', label: 'Coach' },
 ];
 type ProgressView = 'challenge' | 'numbers' | 'trends' | 'milestones';
 
@@ -57,7 +59,7 @@ export default function FitnessPage() {
   const isViewingOther = viewingUserId !== null && user !== null && viewingUserId !== user.id;
   const readOnly = isViewingOther;
 
-  const [activeTab, setActiveTab] = useState<TabKey>('today');
+  const [activeTab, setActiveTab] = useState<TabKey>('body');
   const [progressView, setProgressView] = useState<ProgressView>('challenge');
   const [showSetup, setShowSetup] = useState(false);
   const challenge = useChallenge(effectiveUserId, !isViewingOther);
@@ -102,7 +104,7 @@ export default function FitnessPage() {
   const fetchHistory = useCallback(async () => {
     if (!user) return;
     const { data } = await supabase.from('fitness_daily').select('*')
-      .eq('user_id', effectiveUserId).gte('date', shiftDate(getToday(), -120)).order('date');
+      .eq('user_id', effectiveUserId).gte('date', shiftDate(getToday(), -400)).order('date');
     setHistory(((data as FitnessDaily[]) ?? []).map(coerceFitnessDaily));
   }, [user, effectiveUserId]);
 
@@ -110,7 +112,7 @@ export default function FitnessPage() {
     if (!user) return;
     const { data } = await supabase.from('training_sessions').select('*')
       .eq('user_id', effectiveUserId)
-      .gte('date', shiftDate(getToday(), -14))
+      .gte('date', shiftDate(getToday(), -21))
       .order('date', { ascending: false });
     setSessions(keepActiveSessions((data as TrainingSession[]) ?? []).map(coerceSession));
   }, [user, effectiveUserId]);
@@ -135,7 +137,8 @@ export default function FitnessPage() {
   useEffect(() => { fetchSyncState(); }, [fetchSyncState]);
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'today' || t === 'week' || t === 'food' || t === 'progress' || t === 'coach') setActiveTab(t);
+    if (t === 'body' || t === 'today' || t === 'food' || t === 'progress' || t === 'coach') setActiveTab(t);
+    if (t === 'week' || t === 'training') setActiveTab('week');
     if (t === 'trends') { setActiveTab('progress'); setProgressView('trends'); }
     if (t === 'milestones') { setActiveTab('progress'); setProgressView('milestones'); }
   }, []);
@@ -352,6 +355,14 @@ export default function FitnessPage() {
 
   const renderToday = () => (
     <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">Today</h2>
+        <HelpButton title="Today">
+          <p>Log the day here: body numbers, activity, habits, drinks and notes. Changes save as you type.</p>
+          <p>Nutrition totals come from the Food tab once that day has meals. Older hand-entered days stay as they were.</p>
+          <p>Weight, body fat and visceral fat stay editable. A Fitbit sync can overwrite weight and body fat.</p>
+        </HelpButton>
+      </div>
       {/* Date + completion */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-1.5">
@@ -743,24 +754,44 @@ export default function FitnessPage() {
   // =========================================================================
 
   return (
-    <div className="space-y-4">
+    <div className="fitness-hub -mx-4 -my-6 space-y-4 px-4 py-5 lg:-mx-4 lg:-my-8 lg:px-8">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <h1 className="text-2xl font-bold text-white flex items-center gap-3"><Dumbbell className="h-7 w-7 text-blue-500" />Fitness</h1>
-        {householdUsers.length > 1 && (
-          <div className="flex gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
-            {householdUsers.map((u) => (
-              <button key={u.id} onClick={() => setViewingUserId(u.id === user.id ? null : u.id)}
-                className={cn('px-3 h-9 rounded-lg text-sm font-medium', (viewingUserId ?? user.id) === u.id ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white')}>
-                {u.id === user.id ? 'Me' : u.displayName}
-              </button>
-            ))}
-          </div>
-        )}
+        <h1 className="text-[26px] font-semibold">Fitness</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          {householdUsers.length > 1 && (
+            <div className="flex gap-0.5" role="group" aria-label="Whose data">
+              {householdUsers.map((u) => (
+                <button key={u.id} type="button" aria-pressed={(viewingUserId ?? user.id) === u.id} onClick={() => setViewingUserId(u.id === user.id ? null : u.id)}
+                  className="fitness-person">
+                  {u.id === user.id ? 'Me' : u.displayName}
+                </button>
+              ))}
+            </div>
+          )}
+          {!isViewingOther && syncState?.connected && (
+            <button type="button" onClick={syncNow} disabled={syncing} className="fitness-sync disabled:opacity-50">
+              {syncing ? 'Syncing Fitbit' : syncState.last_synced_at
+                ? `Sync Fitbit, last ${new Date(syncState.last_synced_at).toLocaleString('en-CA', { hour: 'numeric', minute: '2-digit' })}`
+                : 'Sync Fitbit'}
+            </button>
+          )}
+          {!isViewingOther && syncState && !syncState.connected && (
+            <Link href="/fitness/connect" className="fitness-sync inline-flex items-center">Connect Fitbit</Link>
+          )}
+          <HelpButton title={tabs.find((t) => t.key === activeTab)?.label ?? 'Fitness'}>
+            {activeTab === 'body' && <p>This screen shows logged weight, body fat, visceral fat, resting heart rate, and today’s rings. Use the other tabs to log food, training and notes.</p>}
+            {activeTab === 'today' && <p>Log today’s body, activity, habits, drinks and notes. Open Food to add meals.</p>}
+            {activeTab === 'food' && <p>Log meals by typing or speaking. Totals update the day’s calories, protein, carbs, fat and fiber.</p>}
+            {activeTab === 'week' && <p>Plan the week, tick sessions off, and log the details of a workout.</p>}
+            {activeTab === 'progress' && <p>Challenge review, this week’s numbers, trend charts and milestones.</p>}
+            {activeTab === 'coach' && <p>Ask the coach to log food or training, or to explain your numbers.</p>}
+          </HelpButton>
+        </div>
       </div>
 
       {!isViewingOther && syncState && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
-          <HeartPulse className="h-3.5 w-3.5 text-rose-400" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#a9cdd8]">
+          <HeartPulse className="h-3.5 w-3.5 text-[#6fdcf5]" />
           {syncState?.connected ? (
             <span>
               Last synced from Fitbit
@@ -769,17 +800,12 @@ export default function FitnessPage() {
                 : ' · not yet'}
             </span>
           ) : (
-            <Link href="/fitness/connect" className="text-blue-400 hover:text-blue-300">Connect Fitbit</Link>
+            <Link href="/fitness/connect" className="text-[#6fdcf5] hover:text-white">Connect Fitbit</Link>
           )}
           {syncState?.connected && (
-            <>
-              <button onClick={syncNow} disabled={syncing} className="h-7 px-2 rounded-lg bg-zinc-800 text-zinc-200 hover:bg-zinc-700 disabled:opacity-50">
-                {syncing ? 'Syncing…' : 'Sync now'}
-              </button>
-              <Link href="/fitness/connect" className="text-zinc-400 hover:text-white">Reconnect</Link>
-            </>
+            <Link href="/fitness/connect" className="text-[#a9cdd8] hover:text-white">Reconnect</Link>
           )}
-          {syncMsg && <span className="text-zinc-300">{syncMsg}</span>}
+          {syncMsg && <span className="text-[#e6f7fb]">{syncMsg}</span>}
           {syncState?.last_sync_error && <span className="text-amber-400">{syncState.last_sync_error}</span>}
         </div>
       )}
@@ -789,19 +815,21 @@ export default function FitnessPage() {
       )}
 
       {isViewingOther && (
-        <div className="bg-amber-500/10 border border-amber-500/20 text-amber-400 px-4 py-2 rounded-lg text-sm">
-          Read-only — viewing {householdUsers.find((u) => u.id === viewingUserId)?.displayName}&apos;s data
+        <div className="rounded-lg bg-[#5a3413] px-4 py-2.5 text-sm text-[#ffe3cc]">
+          View only. Viewing {householdUsers.find((u) => u.id === viewingUserId)?.displayName}&apos;s numbers.
         </div>
       )}
 
-      <FitnessSnapshot
-        yesterday={yesterdayKey}
-        today={todayKey}
-        yesterdayMetrics={metricsOf(rowFor(yesterdayKey))}
-        todayMetrics={metricsOf(rowFor(todayKey))}
-        workouts={sessions.filter((session) => session.date === yesterdayKey || session.date === todayKey)}
-        onSelectDate={(date) => { setSelectedDate(date); setActiveTab('today'); }}
-      />
+      {activeTab !== 'body' && (
+        <FitnessSnapshot
+          yesterday={yesterdayKey}
+          today={todayKey}
+          yesterdayMetrics={metricsOf(rowFor(yesterdayKey))}
+          todayMetrics={metricsOf(rowFor(todayKey))}
+          workouts={sessions.filter((session) => session.date === yesterdayKey || session.date === todayKey)}
+          onSelectDate={(date) => { setSelectedDate(date); setActiveTab('today'); }}
+        />
+      )}
 
 
       {showSetup && !isViewingOther ? (
@@ -817,19 +845,36 @@ export default function FitnessPage() {
           <ChallengeBanner state={challenge} canEdit={!isViewingOther} onStart={() => setShowSetup(true)} onEdit={() => setShowSetup(true)} />
           {challenge.error && <div className="text-sm text-amber-400">{challenge.error}</div>}
 
-          <div className="flex gap-1 bg-zinc-900 border border-zinc-800 rounded-xl p-1 sticky top-0 z-20">
-            {tabs.map((t) => { const Icon = t.icon; return (
-              <button key={t.key} onClick={() => setActiveTab(t.key)}
-                className={cn('flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 flex-1 h-12 rounded-lg text-[11px] sm:text-sm font-medium transition-colors', activeTab === t.key ? 'bg-blue-600 text-white' : 'text-zinc-400 hover:text-white hover:bg-zinc-800')}>
-                <Icon className="h-4 w-4" /><span>{t.label}</span>
+          <nav aria-label="Fitness tabs" className="fitness-tabs sticky top-0 z-20 w-fit max-w-full bg-[#04212c]/80 backdrop-blur">
+            {tabs.map((t) => (
+              <button key={t.key} type="button" aria-current={activeTab === t.key ? 'page' : undefined} onClick={() => setActiveTab(t.key)}
+                className="fitness-tab">
+                {t.label}
               </button>
-            ); })}
-          </div>
+            ))}
+          </nav>
+
+          {activeTab === 'body' && (
+            <BodyTab
+              history={history}
+              sessions={sessions}
+              goals={goals}
+              challenge={challenge.challenge}
+              plan={challenge.stats?.plan ?? null}
+            />
+          )}
 
           {activeTab === 'today' && renderToday()}
 
           {activeTab === 'week' && (
             <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold">Training</h2>
+                <HelpButton title="Training">
+                  <p>The week plan is the sessions you meant to do. Tick Done, swap, move, or mark a rest day.</p>
+                  <p>Log a session underneath to record lifts, sets, load, or a run’s distance and pace.</p>
+                </HelpButton>
+              </div>
               {challenge.challenge ? (
                 <WeekPlanner state={challenge} today={todayKey} readOnly={readOnly} />
               ) : (
@@ -843,7 +888,17 @@ export default function FitnessPage() {
 
           {activeTab === 'food' && (readOnly
             ? <Card><p className="text-sm text-zinc-400">The food log is personal. Switch to <b>Me</b> to log your own food.</p></Card>
-            : <FoodLog />)}
+            : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-end">
+                  <HelpButton title="Food">
+                    <p>Type or speak what you ate. Check the estimate and edit anything that looks off.</p>
+                    <p>Saved meals log a portion of a recipe you already stored. Totals on this day feed Today and Body.</p>
+                  </HelpButton>
+                </div>
+                <FoodLog />
+              </div>
+            ))}
 
           {activeTab === 'coach' && (readOnly
             ? <Card><p className="text-sm text-zinc-400">The coach is personal. Switch to <b>Me</b> to use yours.</p></Card>

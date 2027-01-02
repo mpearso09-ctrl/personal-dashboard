@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { HelpButton } from '@/components/fitness/help-button';
 
 const ERRORS: Record<string, string> = {
   config: 'Google is not set up on the server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vercel, then redeploy. The setup guide is docs/GOOGLE_HEALTH_SETUP.md.',
@@ -20,7 +21,13 @@ export default async function ConnectFitbitPage({
 
   return (
     <div className="max-w-xl space-y-4">
-      <h1 className="text-2xl font-bold text-white">Connect Fitbit</h1>
+      <div className="flex items-center gap-2">
+        <h1 className="text-2xl font-bold text-white">Connect Fitbit</h1>
+        <HelpButton title="Connect Fitbit">
+          <p>This links Google Health so steps, sleep, workouts, weight, body fat and resting heart rate can fill yesterday and today.</p>
+          <p>Food, drinks, notes, stretching and evening walks stay as you logged them. Weight and body fat from the sync replace what was on those days.</p>
+        </HelpButton>
+      </div>
       <p className="text-sm text-zinc-400">
         This reads your Fitbit data through Google Health and fills yesterday and today on the Fitness page.
         It does not change calories eaten, protein, fiber, drinks, notes, stretching, or evening walks.

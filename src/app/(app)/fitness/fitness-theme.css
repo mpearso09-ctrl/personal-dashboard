@@ -1,0 +1,121 @@
+.fitness-hub {
+  --fh-bg: #04212c;
+  --fh-bg-mid: #07303e;
+  --fh-bg-glow: #0d4557;
+  --fh-ink: #e6f7fb;
+  --fh-muted: #a9cdd8;
+  --fh-line: #2f6b7c;
+  --fh-card: #07303e;
+  --fh-card-2: #0a3a4a;
+  --fh-accent: #6fdcf5;
+  --fh-fat: #ff9b52;
+  --fh-fat-ink: #ffb27a;
+  color: var(--fh-ink);
+  background: radial-gradient(ellipse 60% 70% at 50% 46%, var(--fh-bg-glow) 0%, var(--fh-bg-mid) 45%, var(--fh-bg) 100%);
+  font-family: var(--font-saira), Saira, 'Segoe UI', sans-serif;
+  min-height: calc(100vh - 2rem);
+}
+
+.fitness-hub .text-white { color: var(--fh-ink); }
+.fitness-hub .text-zinc-200,
+.fitness-hub .text-zinc-300 { color: #cfe6ed; }
+.fitness-hub .text-zinc-400,
+.fitness-hub .text-zinc-500 { color: var(--fh-muted); }
+.fitness-hub .text-zinc-600 { color: #6f9aaa; }
+.fitness-hub .bg-zinc-900,
+.fitness-hub .bg-zinc-950 { background-color: var(--fh-card); }
+.fitness-hub .bg-zinc-800,
+.fitness-hub .bg-zinc-800\/60 { background-color: var(--fh-card-2); }
+.fitness-hub .bg-zinc-700 { background-color: #17505f; }
+.fitness-hub .border-zinc-800,
+.fitness-hub .border-zinc-700,
+.fitness-hub .border-zinc-700\/60 { border-color: var(--fh-line); }
+.fitness-hub .bg-blue-600 { background-color: #1a6f84; }
+.fitness-hub .text-blue-400,
+.fitness-hub .text-blue-300,
+.fitness-hub .text-blue-200 { color: var(--fh-accent); }
+.fitness-hub .hover\:text-blue-300:hover { color: #8fe6fa; }
+.fitness-hub .border-blue-600\/40,
+.fitness-hub .border-blue-600\/50,
+.fitness-hub .border-blue-600\/30 { border-color: #3d7f91; }
+.fitness-hub .from-blue-600\/20 { --tw-gradient-from: rgb(26 111 132 / 0.28); }
+.fitness-hub input,
+.fitness-hub textarea,
+.fitness-hub select {
+  color: var(--fh-ink);
+}
+.fitness-hub input::placeholder,
+.fitness-hub textarea::placeholder { color: #6f9aaa; }
+
+.fitness-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border: 1px solid var(--fh-line);
+  border-radius: 24px;
+  padding: 0;
+}
+.fitness-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 24px;
+  font-weight: 600;
+  color: #cfe6ed;
+  background: transparent;
+}
+.fitness-tab[aria-current='page'] {
+  background: #e6f7fb;
+  color: #06222c;
+}
+.fitness-help {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid #4f8b9c !important;
+  background: #07303e;
+  color: var(--fh-ink) !important;
+  font-size: 18px;
+  font-weight: 600;
+}
+.fitness-hub input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: none;
+  margin: 0;
+}
+.fitness-hub input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 3px;
+  height: 96px;
+  background: #fff;
+  box-shadow: 0 0 14px 3px #6fdcf5;
+  border-radius: 2px;
+  cursor: ew-resize;
+}
+.fitness-sync {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #4f8b9c;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--fh-ink);
+  font-size: 15px;
+}
+.fitness-person {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--fh-ink);
+}
+.fitness-person[aria-pressed='true'] {
+  background: #17505f;
+}
+
+@media (max-width: 640px) {
+  .fitness-tab { padding: 0 12px; font-size: 14px; }
+}
