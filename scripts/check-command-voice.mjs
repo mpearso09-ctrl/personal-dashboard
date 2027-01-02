@@ -13,8 +13,11 @@ if (process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_GIT_COMMIT_REF ==
    console.log('Voice check: '+(mp3?'MP3 OK':'unexpected format')+' '+b.length+' bytes');
   } else {
    const data=await r.json().catch(()=>null);
-   const code=data?.error?.code;
-   console.log('Voice check: HTTP '+r.status+' '+(['invalid_api_key','insufficient_quota','rate_limit_exceeded','model_not_found','billing_hard_limit_reached'].includes(code)?code:'request failed'));
+   const info=data?.error;
+   const description=String(info?.message??'');
+   const problem=[info?.code,info?.type].find(v=>['invalid_api_key','insufficient_quota','rate_limit_exceeded','model_not_found','billing_hard_limit_reached','billing_not_active'].includes(v)) ||
+   (/quota|credits|billing|balance/i.test(description)?'quota or billing':/rate limit|per minute|per day|too many requests/i.test(description)?'rate limit':!data?'non-JSON error':'unclassified');
+   console.log('Voice check: HTTP '+r.status+' '+problem+' retry-after '+(Number(r.headers.get('retry-after'))||'unspecified'));
   }
  } catch {console.log('Voice check: network error')}
 } else console.log('Voice check: skipped outside preview branch');

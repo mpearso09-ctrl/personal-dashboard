@@ -72,8 +72,8 @@ export async function POST(request: Request) {
     if (!r.ok) {
       const problem = await r.json().catch(()=>null);
       const message = r.status === 401 ? 'OpenAI rejected the API key. Update it in Vercel and redeploy.'
-        : problem?.error?.code === 'insufficient_quota' ? 'The OpenAI API project has no available quota. Check API billing and limits.'
-        : r.status === 429 ? 'OpenAI rate limit reached. Try again shortly.'
+        : (problem?.error?.code === 'insufficient_quota' || problem?.error?.type === 'insufficient_quota' || (r.status === 429 && /quota|credits|billing|balance/i.test(problem?.error?.message || ''))) ? 'The OpenAI API project has no available quota. Check API billing and limits.'
+        : r.status === 429 ? 'OpenAI temporarily refused the request. Check rate limits and API billing, or switch to device voice.'
         : r.status === 403 || r.status === 404 ? 'The API project cannot access this model. Check model permissions.'
         : 'OpenAI could not process this request. Try again shortly.';
       return Response.json({error:message},{status:502});
